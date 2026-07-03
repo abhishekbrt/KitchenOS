@@ -1,0 +1,161 @@
+package whatsapp
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"sync"
+
+	"github.com/mdp/qrterminal/v3"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+	"kitchenos/internal/agent"
+)
+
+// Responder runs the agent for an accepted WhatsApp text message.
+type Responder interface {
+	Run(ctx context.Context, req agent.RunRequest) (agent.RunResponse, error)
+}
+
+// Run connects the WhatsApp client and handles messages until ctx is canceled.
+func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, out io.Writer, logger *log.Logger) error {
+	if client == nil {
+		return fmt.Errorf("whatsapp client is required")
+	}
+	if responder == nil {
+		return fmt.Errorf("responder is required")
+	}
+	if out == nil {
+		out = io.Discard
+	}
+	if logger == nil {
+		logger = log.New(io.Discard, "", 0)
+	}
+
+	if client.Store.ID == nil {
+		qrChan, err := client.GetQRChannel(ctx)
+		if err != nil {
+			return fmt.Errorf("get QR channel: %w", err)
+		}
+		go printQREvents(qrChan, out, logger)
+	}
+
+	sentMessages := newSentMessageCache()
+	client.AddEventHandler(func(evt any) {
+		message, ok := evt.(*events.Message)
+		if !ok {
+			return
+		}
+		text, ok := ExtractPrivateText(message, selfJIDs(client), sentMessages.Contains)
+		if !ok {
+			return
+		}
+		go handleMessage(ctx, client, responder, logger, sentMessages, message, text)
+	})
+
+	if err := client.Connect(); err != nil {
+		return fmt.Errorf("connect whatsapp: %w", err)
+	}
+	logger.Println("KitchenOS WhatsApp bot is running")
+
+	<-ctx.Done()
+	client.Disconnect()
+	return nil
+}
+
+func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *log.Logger, sentMessages *sentMessageCache, message *events.Message, text string) {
+	resp, err := responder.Run(ctx, agent.RunRequest{
+		RunID:     string(message.Info.ID),
+		SessionID: message.Info.Chat.String(),
+		AgentName: agent.DefaultAgentName,
+		Input: []agent.Message{
+			{
+				Role:    agent.RoleUser,
+				Content: text,
+			},
+		},
+		Metadata: map[string]string{
+			"transport":   "whatsapp",
+			"chat_jid":    message.Info.Chat.String(),
+			"message_id":  string(message.Info.ID),
+			"message_src": message.Info.SourceString(),
+		},
+	})
+	if err != nil {
+		logger.Printf("agent reply error for chat %s: %v", message.Info.Chat.String(), err)
+	}
+	reply := resp.Output.Content
+	if reply == "" {
+		return
+	}
+
+	msgID := client.GenerateMessageID()
+	sentMessages.Add(msgID)
+	_, err = client.SendMessage(ctx, message.Info.Chat, &waE2E.Message{
+		Conversation: proto.String(reply),
+	}, whatsmeow.SendRequestExtra{ID: msgID})
+	if err != nil {
+		logger.Printf("send whatsapp reply to %s: %v", message.Info.Chat.String(), err)
+	}
+}
+
+func selfJIDs(client *whatsmeow.Client) []types.JID {
+	if client == nil || client.Store == nil {
+		return nil
+	}
+
+	jids := make([]types.JID, 0, 2)
+	if client.Store.ID != nil {
+		jids = append(jids, *client.Store.ID)
+	}
+	if !client.Store.LID.IsEmpty() {
+		jids = append(jids, client.Store.LID)
+	}
+	return jids
+}
+
+type sentMessageCache struct {
+	mu  sync.Mutex
+	ids map[types.MessageID]struct{}
+}
+
+func newSentMessageCache() *sentMessageCache {
+	return &sentMessageCache{ids: make(map[types.MessageID]struct{})}
+}
+
+func (c *sentMessageCache) Add(id types.MessageID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.ids[id] = struct{}{}
+}
+
+func (c *sentMessageCache) Contains(id types.MessageID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	_, ok := c.ids[id]
+	return ok
+}
+
+func printQREvents(qrChan <-chan whatsmeow.QRChannelItem, out io.Writer, logger *log.Logger) {
+	for evt := range qrChan {
+		switch evt.Event {
+		case "code":
+			_, _ = fmt.Fprintln(out, "Scan this QR code with WhatsApp Linked Devices:")
+			qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, out)
+		case "success":
+			logger.Println("WhatsApp login succeeded")
+		case "timeout":
+			logger.Println("WhatsApp QR login timed out")
+		case "error":
+			logger.Printf("WhatsApp QR login error: %v", evt.Error)
+		default:
+			logger.Printf("WhatsApp QR event: %s", evt.Event)
+		}
+	}
+}

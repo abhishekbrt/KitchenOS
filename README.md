@@ -1,0 +1,62 @@
+# KitchenOS
+
+KitchenOS v1 is a Go CLI bot that connects WhatsApp to a provider-agnostic AI agent loop. The first provider implementation uses Google AI Studio/Gemini.
+
+## Run
+
+```bash
+go run -buildvcs=false ./cmd/kitchenos
+```
+
+Put your Google AI Studio key in `.env` before running.
+
+On first run, scan the terminal QR code from WhatsApp's linked devices screen. The session is stored in `data/whatsapp.db` by default.
+
+## Configuration
+
+- `GEMINI_API_KEY`: required Google AI Studio API key.
+- `KITCHENOS_MODEL`: optional Gemini model, defaults to `gemini-3.5-flash`.
+- `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
+- `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
+
+The app loads these values from `.env` first. Already-exported environment variables take precedence.
+
+## MCP Tools
+
+KitchenOS can expose tools from local stdio MCP servers. If `mcp.json` is missing, MCP is disabled. A failing server is logged and skipped while the bot continues with healthy servers and built-in tools.
+
+Example `mcp.json`:
+
+```json
+{
+  "servers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": {}
+    }
+  }
+}
+```
+
+MCP tool names are exposed to the model as `<server>__<tool>`, for example `filesystem__read_file`.
+
+## V1 Behavior
+
+- Replies only in your own WhatsApp "Message yourself" chat.
+- Ignores other people's direct messages, groups, empty messages, and media.
+- Keeps the latest 20 in-process conversation messages in context.
+- Does not persist pantry, preferences, chat history, or user memory to disk.
+
+## Agent Foundation
+
+The app uses a small internal agent runtime:
+
+- `Runner`: executes an agent request and returns a typed response.
+- `Model`: provider-neutral LLM boundary, currently implemented by Gemini.
+- `Message`, `RunRequest`, `RunResponse`: transport-neutral request/response types.
+- `Tool`, `SessionStore`, `EventSink`: extension points for future tools, memory, and tracing.
+
+The current runner is `OneStepRunner`: it calls the model, executes requested tools, and returns the final assistant message. It includes recent session history in the model context, but the history is in memory only and resets when the bot restarts. Persisted memory is intentionally left for later.
+
+The first built-in tool is `current_time`, which returns the server-local time as JSON with `time`, `timezone`, and `unix` fields.
