@@ -152,7 +152,7 @@ func (t *UpdateTool) Execute(ctx context.Context, req agent.ToolRequest) (agent.
 		return agent.ToolResult{}, err
 	}
 
-	content := Summary(updated)
+	content := FactsSummary(updated)
 	if content == "" {
 		content = "Food profile updated. No saved food facts are currently set."
 	}

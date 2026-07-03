@@ -54,6 +54,9 @@ func TestUpdateToolExecuteAddsAndRemovesFacts(t *testing.T) {
 	if !strings.Contains(result.Content, "What I have: rice (1.5 kg)") {
 		t.Fatalf("result content = %q, want rice", result.Content)
 	}
+	if strings.Contains(result.Content, "Pantry accounting") {
+		t.Fatalf("result content = %q, want saved facts without trusted guidance", result.Content)
+	}
 
 	profile, err := store.Load(context.Background(), "user-1")
 	if err != nil {

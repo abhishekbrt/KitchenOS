@@ -212,7 +212,8 @@ func TestOneStepRunnerIncludesContextBeforeSessionHistory(t *testing.T) {
 		Message: Message{Role: RoleAssistant, Content: "make dal"},
 	}}
 	contextProvider := &fakeContextProvider{messages: []Message{
-		{Role: RoleSystem, Content: "Additional app context\nPantry: lentils"},
+		{Role: RoleSystem, Content: "Additional app context"},
+		{Role: RoleUser, Content: "Saved food profile facts\nPantry: lentils"},
 	}}
 	store := NewMemorySessionStore(20)
 	if err := store.Save(context.Background(), "session", []Message{
@@ -239,7 +240,8 @@ func TestOneStepRunnerIncludesContextBeforeSessionHistory(t *testing.T) {
 	}
 	want := []Message{
 		{Role: RoleSystem, Content: DefaultSystemPrompt},
-		{Role: RoleSystem, Content: "Additional app context\nPantry: lentils"},
+		{Role: RoleSystem, Content: "Additional app context"},
+		{Role: RoleUser, Content: "Saved food profile facts\nPantry: lentils"},
 		{Role: RoleUser, Content: "old question"},
 		{Role: RoleUser, Content: "what can I cook?"},
 	}
