@@ -11,8 +11,8 @@ const (
 	DefaultAgentName = "kitchenos"
 	// DefaultMaxSessionMessages bounds in-memory conversation history.
 	DefaultMaxSessionMessages = 20
-	// DefaultSystemPrompt keeps the assistant focused on practical cooking help.
-	DefaultSystemPrompt = "You are KitchenOS, a concise home-cooking assistant on WhatsApp. Help the user decide what to cook, adapt to ingredients they mention, and give practical steps. Do not claim to remember pantry, preferences, or previous chats."
+	// DefaultSystemPrompt is a minimal fallback; the app loads its full prompt from package prompts.
+	DefaultSystemPrompt = "You are KitchenOS, a concise home-cooking assistant on WhatsApp."
 	// DefaultFallbackReply is sent when the model cannot produce a reply.
 	DefaultFallbackReply = "I could not think through that right now. Please try again in a moment."
 )
@@ -116,10 +116,16 @@ type AgentSpec struct {
 	Instructions string
 	Model        Model
 	Tools        []Tool
+	Context      []ContextProvider
 	Sessions     SessionStore
 	Events       EventSink
 	MaxTurns     int
 	Fallback     string
+}
+
+// ContextProvider adds app-owned context to a model request.
+type ContextProvider interface {
+	ContextMessages(ctx context.Context, req RunRequest) ([]Message, error)
 }
 
 // ToolSpec is the model-visible definition of a tool.
@@ -139,8 +145,9 @@ type ToolCall struct {
 
 // ToolRequest is passed to a tool executor.
 type ToolRequest struct {
-	RunID string
-	Call  ToolCall
+	RunID     string
+	SessionID string
+	Call      ToolCall
 }
 
 // ToolResult is returned by a tool executor.

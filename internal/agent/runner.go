@@ -90,6 +90,17 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 
 	messages := make([]Message, 0, len(history)+len(input)+1)
 	messages = append(messages, Message{Role: RoleSystem, Content: r.spec.Instructions})
+	contextMessages, err := r.loadContext(ctx, req)
+	if err != nil {
+		emit(RunEvent{Type: EventRunFailed, Message: "agent context load failed", Error: err.Error(), Metadata: req.Metadata})
+		return RunResponse{
+			RunID:        runID,
+			Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
+			FinishReason: FinishReasonError,
+			Events:       events,
+		}, err
+	}
+	messages = append(messages, contextMessages...)
 	messages = append(messages, history...)
 	messages = append(messages, input...)
 
@@ -146,7 +157,7 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 			for _, call := range modelResp.ToolCalls {
 				toolMetadata := metadataWithTool(req.Metadata, call)
 				emit(RunEvent{Type: EventToolStarted, Message: "tool execution started", Metadata: toolMetadata})
-				result, err := executeToolCall(ctx, tools, runID, call)
+				result, err := executeToolCall(ctx, tools, runID, req.SessionID, call)
 				if err != nil {
 					emit(RunEvent{Type: EventToolFinished, Message: "tool execution failed", Error: err.Error(), Metadata: toolMetadata})
 					emit(RunEvent{Type: EventRunFailed, Message: "tool execution failed", Error: err.Error(), Metadata: req.Metadata})
@@ -239,6 +250,33 @@ func (r *OneStepRunner) toolSpecs() ([]ToolSpec, map[string]Tool) {
 	return toolSpecs, tools
 }
 
+func (r *OneStepRunner) loadContext(ctx context.Context, req RunRequest) ([]Message, error) {
+	if len(r.spec.Context) == 0 {
+		return nil, nil
+	}
+	messages := make([]Message, 0, len(r.spec.Context))
+	for _, provider := range r.spec.Context {
+		if provider == nil {
+			continue
+		}
+		provided, err := provider.ContextMessages(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("load context: %w", err)
+		}
+		for _, message := range provided {
+			message.Content = strings.TrimSpace(message.Content)
+			if message.Content == "" {
+				continue
+			}
+			if message.Role == "" {
+				message.Role = RoleSystem
+			}
+			messages = append(messages, message)
+		}
+	}
+	return messages, nil
+}
+
 func (r *OneStepRunner) loadHistory(ctx context.Context, sessionID string) ([]Message, error) {
 	if sessionID == "" {
 		return nil, nil
@@ -294,12 +332,12 @@ func metadataWithTool(metadata map[string]string, call ToolCall) map[string]stri
 	return next
 }
 
-func executeToolCall(ctx context.Context, tools map[string]Tool, runID string, call ToolCall) (ToolResult, error) {
+func executeToolCall(ctx context.Context, tools map[string]Tool, runID, sessionID string, call ToolCall) (ToolResult, error) {
 	tool, ok := tools[call.Name]
 	if !ok {
 		return ToolResult{}, fmt.Errorf("unknown tool %q", call.Name)
 	}
-	result, err := tool.Execute(ctx, ToolRequest{RunID: runID, Call: call})
+	result, err := tool.Execute(ctx, ToolRequest{RunID: runID, SessionID: sessionID, Call: call})
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("execute tool %q: %w", call.Name, err)
 	}

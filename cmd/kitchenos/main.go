@@ -12,8 +12,10 @@ import (
 	"kitchenos/internal/config"
 	"kitchenos/internal/llm/gemini"
 	"kitchenos/internal/mcpclient"
+	"kitchenos/internal/profile"
 	"kitchenos/internal/tools"
 	"kitchenos/internal/whatsapp"
+	"kitchenos/prompts"
 )
 
 func main() {
@@ -42,7 +44,11 @@ func run(logger *log.Logger) error {
 		return fmt.Errorf("initialize gemini provider: %w", err)
 	}
 
-	agentTools := []agent.Tool{tools.NewCurrentTimeTool()}
+	profileStore := profile.NewFileStore(cfg.ProfileDir)
+	agentTools := []agent.Tool{
+		tools.NewCurrentTimeTool(),
+		profile.NewUpdateTool(profileStore),
+	}
 	mcpConfig, ok, err := mcpclient.LoadConfig(cfg.MCPConfig)
 	if err != nil {
 		return fmt.Errorf("load mcp config: %w", err)
@@ -63,12 +69,16 @@ func run(logger *log.Logger) error {
 
 	runner, err := agent.NewOneStepRunner(agent.AgentSpec{
 		Name:         agent.DefaultAgentName,
-		Instructions: agent.DefaultSystemPrompt,
+		Instructions: appInstructions(),
 		Model:        model,
 		Tools:        agentTools,
-		Sessions:     agent.NewMemorySessionStore(agent.DefaultMaxSessionMessages),
-		Events:       agent.NewLogEventSink(logger),
-		MaxTurns:     2,
+		Context: []agent.ContextProvider{
+			tools.NewCurrentTimeContextProvider(),
+			profile.NewContextProvider(profileStore),
+		},
+		Sessions: agent.NewMemorySessionStore(agent.DefaultMaxSessionMessages),
+		Events:   agent.NewLogEventSink(logger),
+		MaxTurns: 2,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize agent runner: %w", err)
@@ -80,4 +90,8 @@ func run(logger *log.Logger) error {
 	}
 
 	return whatsapp.Run(ctx, client, runner, os.Stdout, logger)
+}
+
+func appInstructions() string {
+	return prompts.SystemPrompt()
 }

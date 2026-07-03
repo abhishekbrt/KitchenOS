@@ -15,6 +15,13 @@ type CurrentTimeTool struct {
 
 var _ agent.Tool = (*CurrentTimeTool)(nil)
 
+// CurrentTimeContextProvider injects server-local time into model context.
+type CurrentTimeContextProvider struct {
+	now func() time.Time
+}
+
+var _ agent.ContextProvider = (*CurrentTimeContextProvider)(nil)
+
 // NewCurrentTimeTool creates a tool backed by the process clock.
 func NewCurrentTimeTool() *CurrentTimeTool {
 	return newCurrentTimeTool(time.Now)
@@ -22,6 +29,15 @@ func NewCurrentTimeTool() *CurrentTimeTool {
 
 func newCurrentTimeTool(now func() time.Time) *CurrentTimeTool {
 	return &CurrentTimeTool{now: now}
+}
+
+// NewCurrentTimeContextProvider creates a context provider backed by the process clock.
+func NewCurrentTimeContextProvider() *CurrentTimeContextProvider {
+	return newCurrentTimeContextProvider(time.Now)
+}
+
+func newCurrentTimeContextProvider(now func() time.Time) *CurrentTimeContextProvider {
+	return &CurrentTimeContextProvider{now: now}
 }
 
 // Spec describes the current time function for the model.
@@ -57,6 +73,20 @@ func (t *CurrentTimeTool) Execute(_ context.Context, req agent.ToolRequest) (age
 		CallID:  req.Call.ID,
 		Content: string(content),
 	}, nil
+}
+
+// ContextMessages returns current local time as model context.
+func (p *CurrentTimeContextProvider) ContextMessages(_ context.Context, _ agent.RunRequest) ([]agent.Message, error) {
+	now := time.Now
+	if p != nil && p.now != nil {
+		now = p.now
+	}
+	current := now()
+	content := "Current server-local time: " + current.Format(time.RFC1123Z) + "\nUse this to choose time-appropriate Indian meal suggestions, such as breakfast, lunch, evening snack, or dinner."
+	return []agent.Message{{
+		Role:    agent.RoleSystem,
+		Content: content,
+	}}, nil
 }
 
 type currentTimeResult struct {

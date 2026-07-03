@@ -50,6 +50,17 @@ func (f *fakeTool) Execute(_ context.Context, req ToolRequest) (ToolResult, erro
 	return f.result, f.err
 }
 
+type fakeContextProvider struct {
+	messages []Message
+	err      error
+	req      RunRequest
+}
+
+func (f *fakeContextProvider) ContextMessages(_ context.Context, req RunRequest) ([]Message, error) {
+	f.req = req
+	return f.messages, f.err
+}
+
 type fakeEventSink struct {
 	events []RunEvent
 }
@@ -196,6 +207,73 @@ func TestOneStepRunnerIncludesSessionHistory(t *testing.T) {
 	assertMessages(t, history, wantHistory)
 }
 
+func TestOneStepRunnerIncludesContextBeforeSessionHistory(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{
+		Message: Message{Role: RoleAssistant, Content: "make dal"},
+	}}
+	contextProvider := &fakeContextProvider{messages: []Message{
+		{Role: RoleSystem, Content: "Additional app context\nPantry: lentils"},
+	}}
+	store := NewMemorySessionStore(20)
+	if err := store.Save(context.Background(), "session", []Message{
+		{Role: RoleUser, Content: "old question"},
+	}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:    model,
+		Context:  []ContextProvider{contextProvider},
+		Sessions: store,
+	})
+	if err != nil {
+		t.Fatalf("NewOneStepRunner() error = %v", err)
+	}
+
+	_, err = runner.Run(context.Background(), RunRequest{
+		RunID:     "test-run",
+		SessionID: "session",
+		Input:     []Message{{Role: RoleUser, Content: "what can I cook?"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	want := []Message{
+		{Role: RoleSystem, Content: DefaultSystemPrompt},
+		{Role: RoleSystem, Content: "Additional app context\nPantry: lentils"},
+		{Role: RoleUser, Content: "old question"},
+		{Role: RoleUser, Content: "what can I cook?"},
+	}
+	assertMessages(t, model.req.Messages, want)
+	if contextProvider.req.SessionID != "session" {
+		t.Fatalf("context SessionID = %q, want session", contextProvider.req.SessionID)
+	}
+}
+
+func TestOneStepRunnerReturnsFallbackForContextError(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{Message: Message{Role: RoleAssistant, Content: "answer"}}}
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:   model,
+		Context: []ContextProvider{&fakeContextProvider{err: errors.New("profile failed")}},
+	})
+	if err != nil {
+		t.Fatalf("NewOneStepRunner() error = %v", err)
+	}
+
+	resp, err := runner.Run(context.Background(), RunRequest{
+		RunID: "test-run",
+		Input: []Message{{Role: RoleUser, Content: "question"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want error")
+	}
+	if resp.Output.Content != DefaultFallbackReply {
+		t.Fatalf("Run() output = %q, want fallback", resp.Output.Content)
+	}
+	if len(model.reqs) != 0 {
+		t.Fatalf("model calls = %d, want 0", len(model.reqs))
+	}
+}
+
 func TestOneStepRunnerDoesNotSaveFailedModelResponse(t *testing.T) {
 	model := &fakeModel{err: errors.New("model failed")}
 	store := NewMemorySessionStore(20)
@@ -273,7 +351,7 @@ func TestOneStepRunnerExecutesToolCalls(t *testing.T) {
 	if resp.Usage.TotalTokens != 12 {
 		t.Fatalf("Run() usage total = %d, want 12", resp.Usage.TotalTokens)
 	}
-	if tool.req.RunID != "test-run" || tool.req.Call.Name != "current_time" {
+	if tool.req.RunID != "test-run" || tool.req.SessionID != "session" || tool.req.Call.Name != "current_time" {
 		t.Fatalf("tool request = %#v", tool.req)
 	}
 	if len(model.reqs) != 2 {

@@ -14,6 +14,8 @@ const (
 	DefaultWhatsAppDB = "data/whatsapp.db"
 	// DefaultMCPConfig is the optional MCP server config path.
 	DefaultMCPConfig = "mcp.json"
+	// DefaultProfileDir is the directory used for file-backed user food profiles.
+	DefaultProfileDir = "data/users"
 )
 
 // Config contains runtime settings for the KitchenOS bot.
@@ -22,6 +24,7 @@ type Config struct {
 	Model        string
 	WhatsAppDB   string
 	MCPConfig    string
+	ProfileDir   string
 }
 
 // Load reads configuration from .env and environment variables.
@@ -41,6 +44,7 @@ func loadFromEnv() Config {
 		Model:        os.Getenv("KITCHENOS_MODEL"),
 		WhatsAppDB:   os.Getenv("KITCHENOS_WA_DB"),
 		MCPConfig:    os.Getenv("KITCHENOS_MCP_CONFIG"),
+		ProfileDir:   os.Getenv("KITCHENOS_PROFILE_DIR"),
 	}
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
@@ -50,6 +54,9 @@ func loadFromEnv() Config {
 	}
 	if cfg.MCPConfig == "" {
 		cfg.MCPConfig = DefaultMCPConfig
+	}
+	if cfg.ProfileDir == "" {
+		cfg.ProfileDir = DefaultProfileDir
 	}
 	return cfg
 }
@@ -67,6 +74,9 @@ func (c Config) Validate() error {
 	}
 	if c.MCPConfig == "" {
 		return errors.New("KITCHENOS_MCP_CONFIG must not be empty")
+	}
+	if c.ProfileDir == "" {
+		return errors.New("KITCHENOS_PROFILE_DIR must not be empty")
 	}
 	return nil
 }

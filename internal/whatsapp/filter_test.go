@@ -68,7 +68,7 @@ func TestExtractPrivateText(t *testing.T) {
 			botMessageID: "bot-message-id",
 		},
 		{
-			name: "other direct chat ignored",
+			name: "incoming other direct chat accepted",
 			evt: &events.Message{
 				Info: types.MessageInfo{
 					MessageSource: types.MessageSource{
@@ -79,9 +79,25 @@ func TestExtractPrivateText(t *testing.T) {
 					Conversation: &conversation,
 				},
 			},
+			want: "hello kitchen",
+			ok:   true,
 		},
 		{
-			name: "incoming self chat ignored",
+			name: "manual outgoing other direct chat ignored",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{
+						Chat:     other,
+						IsFromMe: true,
+					},
+				},
+				Message: &waE2E.Message{
+					Conversation: &conversation,
+				},
+			},
+		},
+		{
+			name: "incoming self chat accepted",
 			evt: &events.Message{
 				Info: types.MessageInfo{
 					MessageSource: types.MessageSource{
@@ -92,6 +108,8 @@ func TestExtractPrivateText(t *testing.T) {
 					Conversation: &conversation,
 				},
 			},
+			want: "hello kitchen",
+			ok:   true,
 		},
 		{
 			name: "group ignored",

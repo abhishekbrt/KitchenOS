@@ -11,6 +11,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_MODEL", "")
 	t.Setenv("KITCHENOS_WA_DB", "")
 	t.Setenv("KITCHENOS_MCP_CONFIG", "")
+	t.Setenv("KITCHENOS_PROFILE_DIR", "")
 
 	cfg := loadFromEnv()
 
@@ -26,6 +27,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MCPConfig != DefaultMCPConfig {
 		t.Fatalf("MCPConfig = %q, want %q", cfg.MCPConfig, DefaultMCPConfig)
 	}
+	if cfg.ProfileDir != DefaultProfileDir {
+		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, DefaultProfileDir)
+	}
 }
 
 func TestLoadFiles(t *testing.T) {
@@ -33,9 +37,10 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_MODEL")
 	unsetEnv(t, "KITCHENOS_WA_DB")
 	unsetEnv(t, "KITCHENOS_MCP_CONFIG")
+	unsetEnv(t, "KITCHENOS_PROFILE_DIR")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\n")
+	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_PROFILE_DIR=file-users\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -53,6 +58,9 @@ func TestLoadFiles(t *testing.T) {
 	}
 	if cfg.MCPConfig != "file-mcp.json" {
 		t.Fatalf("MCPConfig = %q, want %q", cfg.MCPConfig, "file-mcp.json")
+	}
+	if cfg.ProfileDir != "file-users" {
+		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, "file-users")
 	}
 }
 
@@ -85,6 +93,7 @@ func TestValidate(t *testing.T) {
 				Model:        DefaultModel,
 				WhatsAppDB:   DefaultWhatsAppDB,
 				MCPConfig:    DefaultMCPConfig,
+				ProfileDir:   DefaultProfileDir,
 			},
 		},
 		{
@@ -93,6 +102,7 @@ func TestValidate(t *testing.T) {
 				Model:      DefaultModel,
 				WhatsAppDB: DefaultWhatsAppDB,
 				MCPConfig:  DefaultMCPConfig,
+				ProfileDir: DefaultProfileDir,
 			},
 			wantErr: true,
 		},
@@ -102,6 +112,7 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey: "test-key",
 				WhatsAppDB:   DefaultWhatsAppDB,
 				MCPConfig:    DefaultMCPConfig,
+				ProfileDir:   DefaultProfileDir,
 			},
 			wantErr: true,
 		},
@@ -111,6 +122,7 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey: "test-key",
 				Model:        DefaultModel,
 				MCPConfig:    DefaultMCPConfig,
+				ProfileDir:   DefaultProfileDir,
 			},
 			wantErr: true,
 		},
@@ -120,6 +132,17 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey: "test-key",
 				Model:        DefaultModel,
 				WhatsAppDB:   DefaultWhatsAppDB,
+				ProfileDir:   DefaultProfileDir,
+			},
+			wantErr: true,
+		},
+		{
+			name: "missing profile dir",
+			cfg: Config{
+				GeminiAPIKey: "test-key",
+				Model:        DefaultModel,
+				WhatsAppDB:   DefaultWhatsAppDB,
+				MCPConfig:    DefaultMCPConfig,
 			},
 			wantErr: true,
 		},

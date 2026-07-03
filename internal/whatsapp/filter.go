@@ -10,18 +10,18 @@ import (
 // IsBotMessage reports whether a message ID was sent by this bot instance.
 type IsBotMessage func(types.MessageID) bool
 
-// ExtractPrivateText returns trimmed text from accepted private self-chat messages.
+// ExtractPrivateText returns trimmed text from accepted private direct-chat messages.
 func ExtractPrivateText(evt *events.Message, selfJIDs []types.JID, isBotMessage IsBotMessage) (string, bool) {
 	if evt == nil || evt.Message == nil {
 		return "", false
 	}
-	if evt.Info.IsGroup || !evt.Info.IsFromMe {
+	if evt.Info.IsGroup {
 		return "", false
 	}
 	if isBotMessage != nil && isBotMessage(evt.Info.ID) {
 		return "", false
 	}
-	if !isSelfChat(evt.Info.Chat, selfJIDs) {
+	if evt.Info.IsFromMe && !isSelfChat(evt.Info.Chat, selfJIDs) {
 		return "", false
 	}
 

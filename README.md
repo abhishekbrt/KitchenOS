@@ -18,8 +18,13 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `KITCHENOS_MODEL`: optional Gemini model, defaults to `gemini-3.5-flash`.
 - `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
+- `KITCHENOS_PROFILE_DIR`: optional JSON user food profile directory, defaults to `data/users`.
 
 The app loads these values from `.env` first. Already-exported environment variables take precedence.
+
+## Prompts
+
+KitchenOS embeds prompt files from `prompts/` into the binary. The main system prompt lives in `prompts/system.md`, and profile-context guidance lives in `prompts/profile_context.md`.
 
 ## MCP Tools
 
@@ -43,10 +48,26 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 
 ## V1 Behavior
 
-- Replies only in your own WhatsApp "Message yourself" chat.
-- Ignores other people's direct messages, groups, empty messages, and media.
+- Replies in private 1:1 WhatsApp chats, including your own "Message yourself" chat.
+- Ignores groups, empty messages, media, bot-sent messages, and manual outgoing messages to other people.
 - Keeps the latest 20 in-process conversation messages in context.
-- Does not persist pantry, preferences, chat history, or user memory to disk.
+- Persists each user's food profile as one JSON file under `KITCHENOS_PROFILE_DIR`.
+- Saves explicit food facts for onboarding, "what I have", "what I can't eat", and "what I ate recently".
+- Does not persist full chat history to disk.
+
+## Food Profile Memory
+
+KitchenOS creates one local JSON profile file per private chat/user. Filenames are based on a SHA-256 hash of the WhatsApp chat ID, so raw chat IDs are not used as filenames.
+
+The model receives a compact profile summary before each response. New users get soft onboarding prompts, at most two questions at a time, to collect preferred name, household/family size, dietary preferences, restrictions, available ingredients, cooking time preference, cooking skill level, and kitchen equipment.
+
+When a user explicitly answers onboarding questions, states available ingredients, dietary restrictions, recent meals, or corrections, the model can call the built-in `update_food_profile` tool to update the JSON file before recommending recipes. Users can skip onboarding fields, and KitchenOS will stop asking skipped setup questions.
+
+Available ingredients are stored as structured pantry items with separate `name` and optional `quantity`, for example `{ "name": "tomato", "quantity": "1 kg" }`.
+
+When a user says they cooked or ate a meal, the model estimates tracked ingredient usage for the household size and updates remaining quantities. Basic Indian staples such as atta, rice, oil, salt, common spices, and basic masalas are assumed available unless the user explicitly tracks their quantities.
+
+Recent meals are timestamped and capped to the newest 20 entries per user.
 
 ## Agent Foundation
 
