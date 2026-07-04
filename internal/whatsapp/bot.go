@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
 	"sync"
 
 	"github.com/mdp/qrterminal/v3"
@@ -16,7 +17,14 @@ import (
 	"kitchenos/internal/agent"
 )
 
-// Responder runs the agent for an accepted WhatsApp text message.
+const (
+	defaultImageMIMEType = "image/jpeg"
+	maxImageBytes        = 10 * 1024 * 1024
+	imageTooLargeReply   = "That image is too large for me to analyze. Please send an image under 10 MB."
+	imageDownloadReply   = "I couldn't download that image. Please try sending it again."
+)
+
+// Responder runs the agent for an accepted WhatsApp input message.
 type Responder interface {
 	Run(ctx context.Context, req agent.RunRequest) (agent.RunResponse, error)
 }
@@ -50,11 +58,11 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, out
 		if !ok {
 			return
 		}
-		text, ok := ExtractPrivateText(message, selfJIDs(client), sentMessages.Contains)
+		input, ok := ExtractPrivateInput(message, selfJIDs(client), sentMessages.Contains)
 		if !ok {
 			return
 		}
-		go handleMessage(ctx, client, responder, logger, sentMessages, message, text)
+		go handleMessage(ctx, client, responder, logger, sentMessages, message, input)
 	})
 
 	if err := client.Connect(); err != nil {
@@ -67,17 +75,38 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, out
 	return nil
 }
 
-func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *log.Logger, sentMessages *sentMessageCache, message *events.Message, text string) {
+func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *log.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
+	agentMessage := agent.Message{
+		Role:    agent.RoleUser,
+		Content: input.Text,
+	}
+	if input.Image != nil {
+		if input.Image.GetFileLength() > maxImageBytes {
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageTooLargeReply)
+			return
+		}
+		data, err := client.Download(ctx, input.Image)
+		if err != nil {
+			logger.Printf("download whatsapp image from %s: %v", message.Info.Chat.String(), err)
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageDownloadReply)
+			return
+		}
+		if len(data) > maxImageBytes {
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageTooLargeReply)
+			return
+		}
+		agentMessage.Attachments = []agent.Attachment{{
+			Kind:     agent.AttachmentKindImage,
+			MIMEType: imageMIMEType(input.Image),
+			Data:     data,
+		}}
+	}
+
 	resp, err := responder.Run(ctx, agent.RunRequest{
 		RunID:     string(message.Info.ID),
 		SessionID: message.Info.Chat.String(),
 		AgentName: agent.DefaultAgentName,
-		Input: []agent.Message{
-			{
-				Role:    agent.RoleUser,
-				Content: text,
-			},
-		},
+		Input:     []agent.Message{agentMessage},
 		Metadata: map[string]string{
 			"transport":   "whatsapp",
 			"chat_jid":    message.Info.Chat.String(),
@@ -92,15 +121,29 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 	if reply == "" {
 		return
 	}
+	sendReply(ctx, client, logger, sentMessages, message.Info.Chat, reply)
+}
 
+func sendReply(ctx context.Context, client *whatsmeow.Client, logger *log.Logger, sentMessages *sentMessageCache, chat types.JID, reply string) {
 	msgID := client.GenerateMessageID()
 	sentMessages.Add(msgID)
-	_, err = client.SendMessage(ctx, message.Info.Chat, &waE2E.Message{
+	_, err := client.SendMessage(ctx, chat, &waE2E.Message{
 		Conversation: proto.String(reply),
 	}, whatsmeow.SendRequestExtra{ID: msgID})
 	if err != nil {
-		logger.Printf("send whatsapp reply to %s: %v", message.Info.Chat.String(), err)
+		logger.Printf("send whatsapp reply to %s: %v", chat.String(), err)
 	}
+}
+
+func imageMIMEType(image *waE2E.ImageMessage) string {
+	if image == nil {
+		return defaultImageMIMEType
+	}
+	mimeType := strings.TrimSpace(image.GetMimetype())
+	if mimeType == "" {
+		return defaultImageMIMEType
+	}
+	return mimeType
 }
 
 func selfJIDs(client *whatsmeow.Client) []types.JID {

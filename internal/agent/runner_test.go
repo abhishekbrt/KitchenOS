@@ -207,6 +207,52 @@ func TestOneStepRunnerIncludesSessionHistory(t *testing.T) {
 	assertMessages(t, history, wantHistory)
 }
 
+func TestOneStepRunnerAcceptsImageOnlyInputWithoutSavingImageBytes(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{
+		Message: Message{Role: RoleAssistant, Content: "that looks like tomatoes"},
+	}}
+	store := NewMemorySessionStore(20)
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:    model,
+		Sessions: store,
+	})
+	if err != nil {
+		t.Fatalf("NewOneStepRunner() error = %v", err)
+	}
+
+	resp, err := runner.Run(context.Background(), RunRequest{
+		RunID:     "test-run",
+		SessionID: "session",
+		Input: []Message{{
+			Role: RoleUser,
+			Attachments: []Attachment{{
+				Kind:     AttachmentKindImage,
+				MIMEType: "image/jpeg",
+				Data:     []byte("image bytes"),
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if resp.Output.Content != "that looks like tomatoes" {
+		t.Fatalf("Run() output = %q, want image analysis", resp.Output.Content)
+	}
+	if len(model.req.Messages) != 2 {
+		t.Fatalf("model messages = %#v, want system and user image", model.req.Messages)
+	}
+	gotAttachments := model.req.Messages[1].Attachments
+	if len(gotAttachments) != 1 || gotAttachments[0].Kind != AttachmentKindImage {
+		t.Fatalf("model attachments = %#v, want one image", gotAttachments)
+	}
+
+	history, err := store.Load(context.Background(), "session")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	assertMessages(t, history, []Message{{Role: RoleAssistant, Content: "that looks like tomatoes"}})
+}
+
 func TestOneStepRunnerIncludesContextBeforeSessionHistory(t *testing.T) {
 	model := &fakeModel{resp: ModelResponse{
 		Message: Message{Role: RoleAssistant, Content: "make dal"},
@@ -248,6 +294,35 @@ func TestOneStepRunnerIncludesContextBeforeSessionHistory(t *testing.T) {
 	assertMessages(t, model.req.Messages, want)
 	if contextProvider.req.SessionID != "session" {
 		t.Fatalf("context SessionID = %q, want session", contextProvider.req.SessionID)
+	}
+}
+
+func TestOneStepRunnerReturnsCapabilityReplyForUnsupportedModality(t *testing.T) {
+	model := &fakeModel{err: ErrUnsupportedModality}
+	runner, err := NewOneStepRunner(AgentSpec{Model: model})
+	if err != nil {
+		t.Fatalf("NewOneStepRunner() error = %v", err)
+	}
+
+	resp, err := runner.Run(context.Background(), RunRequest{
+		RunID: "test-run",
+		Input: []Message{{
+			Role: RoleUser,
+			Attachments: []Attachment{{
+				Kind:     AttachmentKindImage,
+				MIMEType: "image/jpeg",
+				Data:     []byte("image bytes"),
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v, want nil", err)
+	}
+	if resp.Output.Content != DefaultUnsupportedModalityReply {
+		t.Fatalf("Run() output = %q, want capability reply", resp.Output.Content)
+	}
+	if resp.FinishReason != FinishReasonError {
+		t.Fatalf("finish reason = %q, want error", resp.FinishReason)
 	}
 }
 

@@ -69,6 +69,7 @@ func normalizeSessionMessages(messages []Message) []Message {
 		if message.Content == "" {
 			continue
 		}
+		message.Attachments = nil
 		normalized = append(normalized, message)
 	}
 	return normalized
@@ -81,7 +82,20 @@ func cloneMessages(messages []Message) []Message {
 	cloned := make([]Message, len(messages))
 	copy(cloned, messages)
 	for i := range cloned {
+		cloned[i].Attachments = cloneAttachments(cloned[i].Attachments)
 		cloned[i].ToolCalls = cloneToolCalls(cloned[i].ToolCalls)
+	}
+	return cloned
+}
+
+func cloneAttachments(attachments []Attachment) []Attachment {
+	if len(attachments) == 0 {
+		return nil
+	}
+	cloned := make([]Attachment, len(attachments))
+	copy(cloned, attachments)
+	for i := range cloned {
+		cloned[i].Data = cloneBytes(cloned[i].Data)
 	}
 	return cloned
 }

@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"strings"
 
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -10,19 +11,34 @@ import (
 // IsBotMessage reports whether a message ID was sent by this bot instance.
 type IsBotMessage func(types.MessageID) bool
 
-// ExtractPrivateText returns trimmed text from accepted private direct-chat messages.
+// Input is an accepted private WhatsApp message payload.
+type Input struct {
+	Text  string
+	Image *waE2E.ImageMessage
+}
+
+// ExtractPrivateText returns trimmed text from accepted self-chat messages.
 func ExtractPrivateText(evt *events.Message, selfJIDs []types.JID, isBotMessage IsBotMessage) (string, bool) {
-	if evt == nil || evt.Message == nil {
+	input, ok := ExtractPrivateInput(evt, selfJIDs, isBotMessage)
+	if !ok || input.Image != nil || input.Text == "" {
 		return "", false
+	}
+	return input.Text, true
+}
+
+// ExtractPrivateInput returns accepted self-chat text or image input.
+func ExtractPrivateInput(evt *events.Message, selfJIDs []types.JID, isBotMessage IsBotMessage) (Input, bool) {
+	if evt == nil || evt.Message == nil {
+		return Input{}, false
 	}
 	if evt.Info.IsGroup {
-		return "", false
+		return Input{}, false
 	}
 	if isBotMessage != nil && isBotMessage(evt.Info.ID) {
-		return "", false
+		return Input{}, false
 	}
-	if evt.Info.IsFromMe && !isSelfChat(evt.Info.Chat, selfJIDs) {
-		return "", false
+	if !isSelfChat(evt.Info.Chat, selfJIDs) {
+		return Input{}, false
 	}
 
 	text := evt.Message.GetConversation()
@@ -33,10 +49,16 @@ func ExtractPrivateText(evt *events.Message, selfJIDs []types.JID, isBotMessage 
 	}
 
 	text = strings.TrimSpace(text)
-	if text == "" {
-		return "", false
+	if image := evt.Message.GetImageMessage(); image != nil {
+		if text == "" {
+			text = strings.TrimSpace(image.GetCaption())
+		}
+		return Input{Text: text, Image: image}, true
 	}
-	return text, true
+	if text == "" {
+		return Input{}, false
+	}
+	return Input{Text: text}, true
 }
 
 func isSelfChat(chat types.JID, selfJIDs []types.JID) bool {

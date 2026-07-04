@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -93,6 +94,59 @@ func TestBuildContentsKeepsUserProfileFactsOutOfSystemPrompt(t *testing.T) {
 	}
 }
 
+func TestBuildContentsWithUserImageAttachment(t *testing.T) {
+	imageData := []byte("image bytes")
+	contents, _, err := buildContents([]agent.Message{{
+		Role:    agent.RoleUser,
+		Content: "what is in this image?",
+		Attachments: []agent.Attachment{{
+			Kind:     agent.AttachmentKindImage,
+			MIMEType: "image/png",
+			Data:     imageData,
+		}},
+	}})
+	if err != nil {
+		t.Fatalf("buildContents() error = %v", err)
+	}
+	if len(contents) != 1 || contents[0].Role != string(genai.RoleUser) {
+		t.Fatalf("contents = %#v, want one user content", contents)
+	}
+	parts := contents[0].Parts
+	if len(parts) != 2 {
+		t.Fatalf("parts = %#v, want text and image", parts)
+	}
+	if parts[0].Text != "what is in this image?" {
+		t.Fatalf("text part = %#v", parts[0])
+	}
+	if parts[1].InlineData == nil || parts[1].InlineData.MIMEType != "image/png" || string(parts[1].InlineData.Data) != "image bytes" {
+		t.Fatalf("image part = %#v", parts[1])
+	}
+}
+
+func TestBuildContentsWithImageOnlyAttachment(t *testing.T) {
+	contents, _, err := buildContents([]agent.Message{{
+		Role: agent.RoleUser,
+		Attachments: []agent.Attachment{{
+			Kind:     agent.AttachmentKindImage,
+			MIMEType: "image/jpeg",
+			Data:     []byte("image bytes"),
+		}},
+	}})
+	if err != nil {
+		t.Fatalf("buildContents() error = %v", err)
+	}
+	parts := contents[0].Parts
+	if len(parts) != 2 {
+		t.Fatalf("parts = %#v, want default instruction and image", parts)
+	}
+	if parts[0].Text == "" {
+		t.Fatalf("default text part = %#v, want instruction", parts[0])
+	}
+	if parts[1].InlineData == nil || parts[1].InlineData.MIMEType != "image/jpeg" {
+		t.Fatalf("image part = %#v", parts[1])
+	}
+}
+
 func TestBuildContentsRejectsEmptyRequest(t *testing.T) {
 	_, _, err := buildContents([]agent.Message{
 		{Role: agent.RoleSystem, Content: "system only"},
@@ -100,6 +154,15 @@ func TestBuildContentsRejectsEmptyRequest(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("buildContents() error = nil, want error")
+	}
+}
+
+func TestUnsupportedImageInputErrorDetection(t *testing.T) {
+	if !isUnsupportedImageInputError(errors.New("model does not support image input")) {
+		t.Fatal("isUnsupportedImageInputError() = false, want true")
+	}
+	if isUnsupportedImageInputError(errors.New("temporary backend failure")) {
+		t.Fatal("isUnsupportedImageInputError() = true, want false")
 	}
 }
 

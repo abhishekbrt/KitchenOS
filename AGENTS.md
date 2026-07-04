@@ -29,3 +29,5 @@ No local Git history is available in this checkout, so use clear, imperative com
 ## Security & Configuration Tips
 
 Do not commit `.env`, `mcp.json`, WhatsApp databases, API keys, or generated runtime data. Keep MCP server definitions local unless they are safe examples. When sharing logs, redact chat identifiers, message IDs, and provider keys.
+
+KitchenOS is a private WhatsApp bot and must remain self-chat only. Do not change the WhatsApp filtering behavior to reply in other private chats, groups, or any chat whose JID does not match the bot account's own JID.

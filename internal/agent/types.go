@@ -15,6 +15,8 @@ const (
 	DefaultSystemPrompt = "You are KitchenOS, a concise home-cooking assistant on WhatsApp."
 	// DefaultFallbackReply is sent when the model cannot produce a reply.
 	DefaultFallbackReply = "I could not think through that right now. Please try again in a moment."
+	// DefaultUnsupportedModalityReply is sent when the configured model cannot process an input modality.
+	DefaultUnsupportedModalityReply = "I don't have the capability to analyze images with the current model."
 )
 
 var (
@@ -22,6 +24,8 @@ var (
 	ErrEmptyInput = errors.New("agent input is empty")
 	// ErrModelRequired reports an agent spec with no model implementation.
 	ErrModelRequired = errors.New("agent model is required")
+	// ErrUnsupportedModality reports input the configured model cannot process.
+	ErrUnsupportedModality = errors.New("model does not support this input modality")
 )
 
 // Role describes who produced a message in an agent run.
@@ -40,11 +44,27 @@ const (
 
 // Message is the provider-neutral message format used by the agent runtime.
 type Message struct {
-	Role       Role
-	Content    string
-	Name       string
-	ToolCallID string
-	ToolCalls  []ToolCall
+	Role        Role
+	Content     string
+	Attachments []Attachment
+	Name        string
+	ToolCallID  string
+	ToolCalls   []ToolCall
+}
+
+// AttachmentKind describes a non-text message part.
+type AttachmentKind string
+
+const (
+	// AttachmentKindImage is an image input attachment.
+	AttachmentKindImage AttachmentKind = "image"
+)
+
+// Attachment is provider-neutral binary input for a model request.
+type Attachment struct {
+	Kind     AttachmentKind
+	MIMEType string
+	Data     []byte
 }
 
 // RunRequest is the transport-neutral input to an agent runner.

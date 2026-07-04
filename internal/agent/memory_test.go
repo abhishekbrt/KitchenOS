@@ -81,8 +81,9 @@ func TestMemorySessionStoreNormalizesStoredMessages(t *testing.T) {
 	if err := store.Save(context.Background(), "session", []Message{
 		{Role: RoleSystem, Content: "system"},
 		{Role: RoleUser, Content: "  user  "},
+		{Role: RoleUser, Attachments: []Attachment{{Kind: AttachmentKindImage, MIMEType: "image/jpeg", Data: []byte("image bytes")}}},
 		{Role: RoleTool, Content: "tool"},
-		{Role: RoleAssistant, Content: "  assistant  "},
+		{Role: RoleAssistant, Content: "  assistant  ", Attachments: []Attachment{{Kind: AttachmentKindImage, MIMEType: "image/jpeg", Data: []byte("reply image")}}},
 		{Role: RoleUser, Content: "   "},
 	}); err != nil {
 		t.Fatalf("Save() error = %v", err)

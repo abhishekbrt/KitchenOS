@@ -54,6 +54,7 @@ func (p *Provider) Generate(ctx context.Context, req agent.ModelRequest) (agent.
 	if err != nil {
 		return agent.ModelResponse{}, err
 	}
+	hasImageInput := hasImageAttachments(req.Messages)
 
 	config := &genai.GenerateContentConfig{
 		MaxOutputTokens: 768,
@@ -77,6 +78,9 @@ func (p *Provider) Generate(ctx context.Context, req agent.ModelRequest) (agent.
 		config,
 	)
 	if err != nil {
+		if hasImageInput && isUnsupportedImageInputError(err) {
+			return agent.ModelResponse{}, fmt.Errorf("%w: %v", agent.ErrUnsupportedModality, err)
+		}
 		return agent.ModelResponse{}, fmt.Errorf("generate content: %w", err)
 	}
 
@@ -152,15 +156,17 @@ func buildContents(messages []agent.Message) ([]*genai.Content, string, error) {
 				},
 			}}, genai.RoleUser))
 		case agent.RoleUser, "":
-			if content == "" {
+			parts := userParts(content, message.Attachments)
+			if len(parts) == 0 {
 				continue
 			}
-			contents = append(contents, genai.NewContentFromText(content, genai.RoleUser))
+			contents = append(contents, genai.NewContentFromParts(parts, genai.RoleUser))
 		default:
-			if content == "" {
+			parts := userParts(content, message.Attachments)
+			if len(parts) == 0 {
 				continue
 			}
-			contents = append(contents, genai.NewContentFromText(content, genai.RoleUser))
+			contents = append(contents, genai.NewContentFromParts(parts, genai.RoleUser))
 		}
 	}
 
@@ -168,6 +174,50 @@ func buildContents(messages []agent.Message) ([]*genai.Content, string, error) {
 		return nil, "", errors.New("model request has no content messages")
 	}
 	return contents, strings.Join(systemParts, "\n\n"), nil
+}
+
+func userParts(content string, attachments []agent.Attachment) []*genai.Part {
+	parts := make([]*genai.Part, 0, len(attachments)+1)
+	if content != "" {
+		parts = append(parts, genai.NewPartFromText(content))
+	}
+	for _, attachment := range attachments {
+		if attachment.Kind != agent.AttachmentKindImage || attachment.MIMEType == "" || len(attachment.Data) == 0 {
+			continue
+		}
+		if len(parts) == 0 {
+			parts = append(parts, genai.NewPartFromText("Please analyze the attached image."))
+		}
+		parts = append(parts, genai.NewPartFromBytes(attachment.Data, attachment.MIMEType))
+	}
+	return parts
+}
+
+func hasImageAttachments(messages []agent.Message) bool {
+	for _, message := range messages {
+		for _, attachment := range message.Attachments {
+			if attachment.Kind == agent.AttachmentKindImage && len(attachment.Data) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isUnsupportedImageInputError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	hasImage := strings.Contains(text, "image") || strings.Contains(text, "multimodal") || strings.Contains(text, "modality")
+	if !hasImage {
+		return false
+	}
+	return strings.Contains(text, "unsupported") ||
+		strings.Contains(text, "not support") ||
+		strings.Contains(text, "doesn't support") ||
+		strings.Contains(text, "does not support") ||
+		strings.Contains(text, "only supports text")
 }
 
 func buildTools(specs []agent.ToolSpec) []*genai.Tool {

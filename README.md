@@ -48,8 +48,9 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 
 ## V1 Behavior
 
-- Replies in private 1:1 WhatsApp chats, including your own "Message yourself" chat.
-- Ignores groups, empty messages, media, bot-sent messages, and manual outgoing messages to other people.
+- Replies only in your WhatsApp "Message yourself" chat.
+- Accepts text and image messages there, with image analysis available when the configured model supports image input.
+- Ignores groups, other private chats, empty messages, unsupported media, and bot-sent messages.
 - Keeps the latest 20 in-process conversation messages in context.
 - Persists each user's food profile as one JSON file under `KITCHENOS_PROFILE_DIR`.
 - Saves explicit food facts for onboarding, "what I have", "what I can't eat", and "what I ate recently".

@@ -121,6 +121,17 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 		})
 		usage = addUsage(usage, modelResp.Usage)
 		if err != nil {
+			if errors.Is(err, ErrUnsupportedModality) {
+				output := Message{Role: RoleAssistant, Content: DefaultUnsupportedModalityReply}
+				emit(RunEvent{Type: EventRunFinished, Message: "model input modality unsupported", Metadata: req.Metadata})
+				return RunResponse{
+					RunID:        runID,
+					Output:       output,
+					Usage:        usage,
+					FinishReason: FinishReasonError,
+					Events:       events,
+				}, nil
+			}
 			emit(RunEvent{Type: EventRunFailed, Message: "model generation failed", Error: err.Error(), Metadata: req.Metadata})
 			return RunResponse{
 				RunID:        runID,
@@ -306,7 +317,8 @@ func normalizeInput(messages []Message) ([]Message, error) {
 	normalized := make([]Message, 0, len(messages))
 	for _, message := range messages {
 		message.Content = strings.TrimSpace(message.Content)
-		if message.Content == "" {
+		message.Attachments = normalizeAttachments(message.Attachments)
+		if message.Content == "" && len(message.Attachments) == 0 {
 			continue
 		}
 		if message.Role == "" {
@@ -318,6 +330,22 @@ func normalizeInput(messages []Message) ([]Message, error) {
 		return nil, ErrEmptyInput
 	}
 	return normalized, nil
+}
+
+func normalizeAttachments(attachments []Attachment) []Attachment {
+	if len(attachments) == 0 {
+		return nil
+	}
+	normalized := make([]Attachment, 0, len(attachments))
+	for _, attachment := range attachments {
+		attachment.MIMEType = strings.TrimSpace(attachment.MIMEType)
+		if attachment.Kind == "" || attachment.MIMEType == "" || len(attachment.Data) == 0 {
+			continue
+		}
+		attachment.Data = cloneBytes(attachment.Data)
+		normalized = append(normalized, attachment)
+	}
+	return normalized
 }
 
 func metadataWithTool(metadata map[string]string, call ToolCall) map[string]string {
