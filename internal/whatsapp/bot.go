@@ -29,13 +29,16 @@ type Responder interface {
 	Run(ctx context.Context, req agent.RunRequest) (agent.RunResponse, error)
 }
 
-// Run connects the WhatsApp client and handles messages until ctx is canceled.
-func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, out io.Writer, logger *log.Logger) error {
+// Run connects the WhatsApp client and handles allowlisted private messages until ctx is canceled.
+func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, allowed *AllowedPhones, out io.Writer, logger *log.Logger) error {
 	if client == nil {
 		return fmt.Errorf("whatsapp client is required")
 	}
 	if responder == nil {
 		return fmt.Errorf("responder is required")
+	}
+	if allowed == nil {
+		return fmt.Errorf("allowed phones are required")
 	}
 	if out == nil {
 		out = io.Discard
@@ -58,7 +61,11 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, out
 		if !ok {
 			return
 		}
-		input, ok := ExtractPrivateInput(message, selfJIDs(client), sentMessages.Contains)
+		input, ok, err := ExtractPrivateInput(ctx, message, allowed, lidResolver(client), selfJIDs(client), sentMessages.Contains)
+		if err != nil {
+			logger.Printf("resolve whatsapp private chat %s: %v", message.Info.Chat.String(), err)
+			return
+		}
 		if !ok {
 			return
 		}
@@ -104,12 +111,13 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 
 	resp, err := responder.Run(ctx, agent.RunRequest{
 		RunID:     string(message.Info.ID),
-		SessionID: message.Info.Chat.String(),
+		SessionID: input.SessionID,
 		AgentName: agent.DefaultAgentName,
 		Input:     []agent.Message{agentMessage},
 		Metadata: map[string]string{
 			"transport":   "whatsapp",
 			"chat_jid":    message.Info.Chat.String(),
+			"user_phone":  input.Phone,
 			"message_id":  string(message.Info.ID),
 			"message_src": message.Info.SourceString(),
 		},
@@ -144,6 +152,13 @@ func imageMIMEType(image *waE2E.ImageMessage) string {
 		return defaultImageMIMEType
 	}
 	return mimeType
+}
+
+func lidResolver(client *whatsmeow.Client) LIDResolver {
+	if client == nil || client.Store == nil {
+		return nil
+	}
+	return client.Store.LIDs
 }
 
 func selfJIDs(client *whatsmeow.Client) []types.JID {

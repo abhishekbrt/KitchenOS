@@ -16,15 +16,18 @@ const (
 	DefaultMCPConfig = "mcp.json"
 	// DefaultProfileDir is the directory used for file-backed user food profiles.
 	DefaultProfileDir = "data/users"
+	// DefaultAllowedPhonesFile is the local allowlist of private WhatsApp users.
+	DefaultAllowedPhonesFile = "data/allowed_phones.txt"
 )
 
 // Config contains runtime settings for the KitchenOS bot.
 type Config struct {
-	GeminiAPIKey string
-	Model        string
-	WhatsAppDB   string
-	MCPConfig    string
-	ProfileDir   string
+	GeminiAPIKey      string
+	Model             string
+	WhatsAppDB        string
+	MCPConfig         string
+	ProfileDir        string
+	AllowedPhonesFile string
 }
 
 // Load reads configuration from .env and environment variables.
@@ -40,11 +43,12 @@ func LoadFiles(paths ...string) Config {
 
 func loadFromEnv() Config {
 	cfg := Config{
-		GeminiAPIKey: os.Getenv("GEMINI_API_KEY"),
-		Model:        os.Getenv("KITCHENOS_MODEL"),
-		WhatsAppDB:   os.Getenv("KITCHENOS_WA_DB"),
-		MCPConfig:    os.Getenv("KITCHENOS_MCP_CONFIG"),
-		ProfileDir:   os.Getenv("KITCHENOS_PROFILE_DIR"),
+		GeminiAPIKey:      os.Getenv("GEMINI_API_KEY"),
+		Model:             os.Getenv("KITCHENOS_MODEL"),
+		WhatsAppDB:        os.Getenv("KITCHENOS_WA_DB"),
+		MCPConfig:         os.Getenv("KITCHENOS_MCP_CONFIG"),
+		ProfileDir:        os.Getenv("KITCHENOS_PROFILE_DIR"),
+		AllowedPhonesFile: os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
 	}
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
@@ -57,6 +61,9 @@ func loadFromEnv() Config {
 	}
 	if cfg.ProfileDir == "" {
 		cfg.ProfileDir = DefaultProfileDir
+	}
+	if cfg.AllowedPhonesFile == "" {
+		cfg.AllowedPhonesFile = DefaultAllowedPhonesFile
 	}
 	return cfg
 }
@@ -77,6 +84,9 @@ func (c Config) Validate() error {
 	}
 	if c.ProfileDir == "" {
 		return errors.New("KITCHENOS_PROFILE_DIR must not be empty")
+	}
+	if c.AllowedPhonesFile == "" {
+		return errors.New("KITCHENOS_ALLOWED_PHONES_FILE must not be empty")
 	}
 	return nil
 }
