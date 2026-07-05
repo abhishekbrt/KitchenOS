@@ -1,6 +1,8 @@
 package whatsapp
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -9,10 +11,14 @@ import (
 )
 
 func TestExtractPrivateText(t *testing.T) {
+	ctx := context.Background()
 	conversation := "  hello kitchen  "
 	extendedText := "  extended hello  "
-	self := types.NewJID("919876543210", types.DefaultUserServer)
-	other := types.NewJID("919123456789", types.DefaultUserServer)
+	allowedJID := types.NewJID("919506726190", types.DefaultUserServer)
+	otherJID := types.NewJID("919123456789", types.DefaultUserServer)
+	groupJID := types.NewJID("120363000000000000", types.GroupServer)
+	allowed := testAllowedPhones("919506726190")
+	selfJIDs := []types.JID{allowedJID}
 
 	tests := []struct {
 		name         string
@@ -22,13 +28,10 @@ func TestExtractPrivateText(t *testing.T) {
 		ok           bool
 	}{
 		{
-			name: "self chat conversation",
+			name: "allowlisted private conversation",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-					},
+					MessageSource: types.MessageSource{Chat: allowedJID},
 				},
 				Message: &waE2E.Message{Conversation: &conversation},
 			},
@@ -36,13 +39,10 @@ func TestExtractPrivateText(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "self chat extended text",
+			name: "allowlisted private extended text",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-					},
+					MessageSource: types.MessageSource{Chat: allowedJID},
 				},
 				Message: &waE2E.Message{
 					ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &extendedText},
@@ -55,83 +55,74 @@ func TestExtractPrivateText(t *testing.T) {
 			name: "bot sent message ignored",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					ID: "bot-message-id",
-					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-					},
+					ID:            "bot-message-id",
+					MessageSource: types.MessageSource{Chat: allowedJID},
 				},
-				Message: &waE2E.Message{
-					Conversation: &conversation,
-				},
+				Message: &waE2E.Message{Conversation: &conversation},
 			},
 			botMessageID: "bot-message-id",
 		},
 		{
-			name: "incoming other direct chat ignored",
+			name: "manual outgoing self chat accepted",
 			evt: &events.Message{
 				Info: types.MessageInfo{
 					MessageSource: types.MessageSource{
-						Chat: other,
-					},
-				},
-				Message: &waE2E.Message{
-					Conversation: &conversation,
-				},
-			},
-		},
-		{
-			name: "manual outgoing other direct chat ignored",
-			evt: &events.Message{
-				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat:     other,
+						Chat:     allowedJID,
 						IsFromMe: true,
 					},
 				},
-				Message: &waE2E.Message{
-					Conversation: &conversation,
-				},
-			},
-		},
-		{
-			name: "incoming self chat accepted",
-			evt: &events.Message{
-				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat: self,
-					},
-				},
-				Message: &waE2E.Message{
-					Conversation: &conversation,
-				},
+				Message: &waE2E.Message{Conversation: &conversation},
 			},
 			want: "hello kitchen",
 			ok:   true,
+		},
+		{
+			name: "manual outgoing other private chat ignored",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{
+						Chat:     otherJID,
+						IsFromMe: true,
+					},
+				},
+				Message: &waE2E.Message{Conversation: &conversation},
+			},
+		},
+		{
+			name: "unlisted private chat ignored",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: otherJID},
+				},
+				Message: &waE2E.Message{Conversation: &conversation},
+			},
 		},
 		{
 			name: "group ignored",
 			evt: &events.Message{
 				Info: types.MessageInfo{
 					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-						IsGroup:  true,
+						Chat:    allowedJID,
+						IsGroup: true,
 					},
 				},
-				Message: &waE2E.Message{
-					Conversation: &conversation,
-				},
+				Message: &waE2E.Message{Conversation: &conversation},
 			},
 		},
 		{
-			name: "media ignored",
+			name: "group jid ignored even without group flag",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-					},
+					MessageSource: types.MessageSource{Chat: groupJID},
+				},
+				Message: &waE2E.Message{Conversation: &conversation},
+			},
+		},
+		{
+			name: "media without text ignored by text helper",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: allowedJID},
 				},
 				Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}},
 			},
@@ -146,7 +137,10 @@ func TestExtractPrivateText(t *testing.T) {
 			isBotMessage := func(id types.MessageID) bool {
 				return id != "" && id == tt.botMessageID
 			}
-			got, ok := ExtractPrivateText(tt.evt, []types.JID{self}, isBotMessage)
+			got, ok, err := ExtractPrivateText(ctx, tt.evt, allowed, nil, selfJIDs, isBotMessage)
+			if err != nil {
+				t.Fatalf("ExtractPrivateText() error = %v", err)
+			}
 			if ok != tt.ok {
 				t.Fatalf("ExtractPrivateText() ok = %v, want %v", ok, tt.ok)
 			}
@@ -158,10 +152,12 @@ func TestExtractPrivateText(t *testing.T) {
 }
 
 func TestExtractPrivateInputImage(t *testing.T) {
+	ctx := context.Background()
 	caption := "  pantry photo  "
 	mimeType := "image/png"
-	self := types.NewJID("919876543210", types.DefaultUserServer)
-	other := types.NewJID("919123456789", types.DefaultUserServer)
+	allowedJID := types.NewJID("919506726190", types.DefaultUserServer)
+	otherJID := types.NewJID("919123456789", types.DefaultUserServer)
+	allowed := testAllowedPhones("919506726190")
 
 	tests := []struct {
 		name string
@@ -169,13 +165,10 @@ func TestExtractPrivateInputImage(t *testing.T) {
 		ok   bool
 	}{
 		{
-			name: "self chat image accepted",
+			name: "allowlisted private image accepted",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat:     self,
-						IsFromMe: true,
-					},
+					MessageSource: types.MessageSource{Chat: allowedJID},
 				},
 				Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
 					Caption:  &caption,
@@ -185,12 +178,10 @@ func TestExtractPrivateInputImage(t *testing.T) {
 			ok: true,
 		},
 		{
-			name: "other direct chat image ignored",
+			name: "unlisted private image ignored",
 			evt: &events.Message{
 				Info: types.MessageInfo{
-					MessageSource: types.MessageSource{
-						Chat: other,
-					},
+					MessageSource: types.MessageSource{Chat: otherJID},
 				},
 				Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
 					Caption:  &caption,
@@ -202,7 +193,10 @@ func TestExtractPrivateInputImage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := ExtractPrivateInput(tt.evt, []types.JID{self}, nil)
+			got, ok, err := ExtractPrivateInput(ctx, tt.evt, allowed, nil, []types.JID{allowedJID}, nil)
+			if err != nil {
+				t.Fatalf("ExtractPrivateInput() error = %v", err)
+			}
 			if ok != tt.ok {
 				t.Fatalf("ExtractPrivateInput() ok = %v, want %v", ok, tt.ok)
 			}
@@ -215,6 +209,111 @@ func TestExtractPrivateInputImage(t *testing.T) {
 			if got.Image == nil || got.Image.GetMimetype() != "image/png" {
 				t.Fatalf("Image = %#v, want image/png", got.Image)
 			}
+			if got.Phone != "919506726190" {
+				t.Fatalf("Phone = %q, want allowed phone", got.Phone)
+			}
+			if got.SessionID != "whatsapp:919506726190" {
+				t.Fatalf("SessionID = %q, want canonical phone session", got.SessionID)
+			}
 		})
 	}
+}
+
+func TestExtractPrivateInputResolvesLID(t *testing.T) {
+	ctx := context.Background()
+	text := "hello"
+	lid := types.NewJID("1234567890", types.HiddenUserServer)
+	phone := types.NewJID("919506726190", types.DefaultUserServer)
+	resolver := fakeLIDResolver{phones: map[types.JID]types.JID{lid: phone}}
+
+	got, ok, err := ExtractPrivateInput(ctx, &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: lid},
+		},
+		Message: &waE2E.Message{Conversation: &text},
+	}, testAllowedPhones("919506726190"), resolver, []types.JID{phone}, nil)
+	if err != nil {
+		t.Fatalf("ExtractPrivateInput() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("ExtractPrivateInput() ok = false, want true")
+	}
+	if got.Phone != "919506726190" {
+		t.Fatalf("Phone = %q, want resolved phone", got.Phone)
+	}
+	if got.SessionID != "whatsapp:919506726190" {
+		t.Fatalf("SessionID = %q, want canonical phone session", got.SessionID)
+	}
+}
+
+func TestExtractPrivateInputAllowsOutgoingSelfLID(t *testing.T) {
+	ctx := context.Background()
+	text := "hello"
+	lid := types.NewJID("1234567890", types.HiddenUserServer)
+	phone := types.NewJID("919506726190", types.DefaultUserServer)
+	resolver := fakeLIDResolver{phones: map[types.JID]types.JID{lid: phone}}
+
+	got, ok, err := ExtractPrivateInput(ctx, &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat:     lid,
+				IsFromMe: true,
+			},
+		},
+		Message: &waE2E.Message{Conversation: &text},
+	}, testAllowedPhones("919506726190"), resolver, []types.JID{phone, lid}, nil)
+	if err != nil {
+		t.Fatalf("ExtractPrivateInput() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("ExtractPrivateInput() ok = false, want true")
+	}
+	if got.Phone != "919506726190" {
+		t.Fatalf("Phone = %q, want resolved phone", got.Phone)
+	}
+}
+
+func TestExtractPrivateInputLIDResolutionError(t *testing.T) {
+	ctx := context.Background()
+	text := "hello"
+	lid := types.NewJID("1234567890", types.HiddenUserServer)
+	wantErr := errors.New("missing mapping")
+	resolver := fakeLIDResolver{err: wantErr}
+
+	_, ok, err := ExtractPrivateInput(ctx, &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: lid},
+		},
+		Message: &waE2E.Message{Conversation: &text},
+	}, testAllowedPhones("919506726190"), resolver, nil, nil)
+	if err == nil {
+		t.Fatal("ExtractPrivateInput() error = nil, want resolution error")
+	}
+	if ok {
+		t.Fatal("ExtractPrivateInput() ok = true, want false")
+	}
+}
+
+func testAllowedPhones(phones ...string) *AllowedPhones {
+	allowed := &AllowedPhones{phones: make(map[string]struct{})}
+	for _, phone := range phones {
+		allowed.phones[normalizePhone(phone)] = struct{}{}
+	}
+	return allowed
+}
+
+type fakeLIDResolver struct {
+	phones map[types.JID]types.JID
+	err    error
+}
+
+func (r fakeLIDResolver) GetPNForLID(_ context.Context, lid types.JID) (types.JID, error) {
+	if r.err != nil {
+		return types.EmptyJID, r.err
+	}
+	phone, ok := r.phones[lid.ToNonAD()]
+	if !ok {
+		return types.EmptyJID, errors.New("missing mapping")
+	}
+	return phone, nil
 }

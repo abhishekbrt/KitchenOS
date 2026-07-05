@@ -89,7 +89,12 @@ func run(logger *log.Logger) error {
 		return fmt.Errorf("initialize whatsapp client: %w", err)
 	}
 
-	return whatsapp.Run(ctx, client, runner, os.Stdout, logger)
+	allowedPhones, err := whatsapp.LoadAllowedPhones(cfg.AllowedPhonesFile)
+	if err != nil {
+		return fmt.Errorf("load allowed whatsapp phones: %w", err)
+	}
+
+	return whatsapp.Run(ctx, client, runner, allowedPhones, os.Stdout, logger)
 }
 
 func appInstructions() string {

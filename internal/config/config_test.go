@@ -12,6 +12,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_WA_DB", "")
 	t.Setenv("KITCHENOS_MCP_CONFIG", "")
 	t.Setenv("KITCHENOS_PROFILE_DIR", "")
+	t.Setenv("KITCHENOS_ALLOWED_PHONES_FILE", "")
 
 	cfg := loadFromEnv()
 
@@ -30,6 +31,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ProfileDir != DefaultProfileDir {
 		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, DefaultProfileDir)
 	}
+	if cfg.AllowedPhonesFile != DefaultAllowedPhonesFile {
+		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, DefaultAllowedPhonesFile)
+	}
 }
 
 func TestLoadFiles(t *testing.T) {
@@ -38,9 +42,10 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_WA_DB")
 	unsetEnv(t, "KITCHENOS_MCP_CONFIG")
 	unsetEnv(t, "KITCHENOS_PROFILE_DIR")
+	unsetEnv(t, "KITCHENOS_ALLOWED_PHONES_FILE")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_PROFILE_DIR=file-users\n")
+	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_PROFILE_DIR=file-users\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -61,6 +66,9 @@ func TestLoadFiles(t *testing.T) {
 	}
 	if cfg.ProfileDir != "file-users" {
 		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, "file-users")
+	}
+	if cfg.AllowedPhonesFile != "file-phones.txt" {
+		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, "file-phones.txt")
 	}
 }
 
@@ -89,60 +97,77 @@ func TestValidate(t *testing.T) {
 		{
 			name: "valid",
 			cfg: Config{
-				GeminiAPIKey: "test-key",
-				Model:        DefaultModel,
-				WhatsAppDB:   DefaultWhatsAppDB,
-				MCPConfig:    DefaultMCPConfig,
-				ProfileDir:   DefaultProfileDir,
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 		},
 		{
 			name: "missing key",
 			cfg: Config{
-				Model:      DefaultModel,
-				WhatsAppDB: DefaultWhatsAppDB,
-				MCPConfig:  DefaultMCPConfig,
-				ProfileDir: DefaultProfileDir,
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
 		},
 		{
 			name: "missing model",
 			cfg: Config{
-				GeminiAPIKey: "test-key",
-				WhatsAppDB:   DefaultWhatsAppDB,
-				MCPConfig:    DefaultMCPConfig,
-				ProfileDir:   DefaultProfileDir,
+				GeminiAPIKey:      "test-key",
+				WhatsAppDB:        DefaultWhatsAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
 		},
 		{
 			name: "missing db",
 			cfg: Config{
-				GeminiAPIKey: "test-key",
-				Model:        DefaultModel,
-				MCPConfig:    DefaultMCPConfig,
-				ProfileDir:   DefaultProfileDir,
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				MCPConfig:         DefaultMCPConfig,
+				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
 		},
 		{
 			name: "missing mcp config",
 			cfg: Config{
-				GeminiAPIKey: "test-key",
-				Model:        DefaultModel,
-				WhatsAppDB:   DefaultWhatsAppDB,
-				ProfileDir:   DefaultProfileDir,
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
 		},
 		{
 			name: "missing profile dir",
 			cfg: Config{
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
+			},
+			wantErr: true,
+		},
+		{
+			name: "missing allowed phones file",
+			cfg: Config{
 				GeminiAPIKey: "test-key",
 				Model:        DefaultModel,
 				WhatsAppDB:   DefaultWhatsAppDB,
 				MCPConfig:    DefaultMCPConfig,
+				ProfileDir:   DefaultProfileDir,
 			},
 			wantErr: true,
 		},

@@ -19,8 +19,16 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
 - `KITCHENOS_PROFILE_DIR`: optional JSON user food profile directory, defaults to `data/users`.
+- `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
 
 The app loads these values from `.env` first. Already-exported environment variables take precedence.
+
+Create `data/allowed_phones.txt` with one international phone number per line, without `+`:
+
+```text
+# Allowed private-chat users
+919506726190
+```
 
 ## Prompts
 
@@ -48,9 +56,10 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 
 ## V1 Behavior
 
-- Replies only in your WhatsApp "Message yourself" chat.
-- Accepts text and image messages there, with image analysis available when the configured model supports image input.
-- Ignores groups, other private chats, empty messages, unsupported media, and bot-sent messages.
+- Replies only in private chats from phone numbers listed in `KITCHENOS_ALLOWED_PHONES_FILE`.
+- Accepts text and image messages from allowlisted private chats, with image analysis available when the configured model supports image input.
+- Ignores groups, unlisted private chats, outgoing messages to other private chats, empty messages, unsupported media, and bot-sent messages.
+- Responds in the linked account's own "Message yourself" chat when that phone number is allowlisted.
 - Keeps the latest 20 in-process conversation messages in context.
 - Persists each user's food profile as one JSON file under `KITCHENOS_PROFILE_DIR`.
 - Saves explicit food facts for onboarding, "what I have", "what I can't eat", and "what I ate recently".
@@ -58,7 +67,7 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 
 ## Food Profile Memory
 
-KitchenOS creates one local JSON profile file per private chat/user. Filenames are based on a SHA-256 hash of the WhatsApp chat ID, so raw chat IDs are not used as filenames.
+KitchenOS creates one local JSON profile file per allowlisted private-chat user. Filenames are based on a SHA-256 hash of the canonical WhatsApp phone session ID, so raw phone numbers are not used as filenames.
 
 The model receives a compact profile summary before each response. New users get soft onboarding prompts, at most two questions at a time, to collect preferred name, household/family size, dietary preferences, restrictions, available ingredients, cooking time preference, cooking skill level, and kitchen equipment.
 
