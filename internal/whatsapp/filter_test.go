@@ -14,10 +14,10 @@ func TestExtractPrivateText(t *testing.T) {
 	ctx := context.Background()
 	conversation := "  hello kitchen  "
 	extendedText := "  extended hello  "
-	allowedJID := types.NewJID("919506726190", types.DefaultUserServer)
-	otherJID := types.NewJID("919123456789", types.DefaultUserServer)
+	allowedJID := types.NewJID("12025550101", types.DefaultUserServer)
+	otherJID := types.NewJID("12025550102", types.DefaultUserServer)
 	groupJID := types.NewJID("120363000000000000", types.GroupServer)
-	allowed := testAllowedPhones("919506726190")
+	allowed := testAllowedPhones("12025550101")
 	selfJIDs := []types.JID{allowedJID}
 
 	tests := []struct {
@@ -155,9 +155,9 @@ func TestExtractPrivateInputImage(t *testing.T) {
 	ctx := context.Background()
 	caption := "  pantry photo  "
 	mimeType := "image/png"
-	allowedJID := types.NewJID("919506726190", types.DefaultUserServer)
-	otherJID := types.NewJID("919123456789", types.DefaultUserServer)
-	allowed := testAllowedPhones("919506726190")
+	allowedJID := types.NewJID("12025550101", types.DefaultUserServer)
+	otherJID := types.NewJID("12025550102", types.DefaultUserServer)
+	allowed := testAllowedPhones("12025550101")
 
 	tests := []struct {
 		name string
@@ -209,10 +209,10 @@ func TestExtractPrivateInputImage(t *testing.T) {
 			if got.Image == nil || got.Image.GetMimetype() != "image/png" {
 				t.Fatalf("Image = %#v, want image/png", got.Image)
 			}
-			if got.Phone != "919506726190" {
+			if got.Phone != "12025550101" {
 				t.Fatalf("Phone = %q, want allowed phone", got.Phone)
 			}
-			if got.SessionID != "whatsapp:919506726190" {
+			if got.SessionID != "whatsapp:12025550101" {
 				t.Fatalf("SessionID = %q, want canonical phone session", got.SessionID)
 			}
 		})
@@ -223,7 +223,7 @@ func TestExtractPrivateInputResolvesLID(t *testing.T) {
 	ctx := context.Background()
 	text := "hello"
 	lid := types.NewJID("1234567890", types.HiddenUserServer)
-	phone := types.NewJID("919506726190", types.DefaultUserServer)
+	phone := types.NewJID("12025550101", types.DefaultUserServer)
 	resolver := fakeLIDResolver{phones: map[types.JID]types.JID{lid: phone}}
 
 	got, ok, err := ExtractPrivateInput(ctx, &events.Message{
@@ -231,17 +231,17 @@ func TestExtractPrivateInputResolvesLID(t *testing.T) {
 			MessageSource: types.MessageSource{Chat: lid},
 		},
 		Message: &waE2E.Message{Conversation: &text},
-	}, testAllowedPhones("919506726190"), resolver, []types.JID{phone}, nil)
+	}, testAllowedPhones("12025550101"), resolver, []types.JID{phone}, nil)
 	if err != nil {
 		t.Fatalf("ExtractPrivateInput() error = %v", err)
 	}
 	if !ok {
 		t.Fatal("ExtractPrivateInput() ok = false, want true")
 	}
-	if got.Phone != "919506726190" {
+	if got.Phone != "12025550101" {
 		t.Fatalf("Phone = %q, want resolved phone", got.Phone)
 	}
-	if got.SessionID != "whatsapp:919506726190" {
+	if got.SessionID != "whatsapp:12025550101" {
 		t.Fatalf("SessionID = %q, want canonical phone session", got.SessionID)
 	}
 }
@@ -250,7 +250,7 @@ func TestExtractPrivateInputAllowsOutgoingSelfLID(t *testing.T) {
 	ctx := context.Background()
 	text := "hello"
 	lid := types.NewJID("1234567890", types.HiddenUserServer)
-	phone := types.NewJID("919506726190", types.DefaultUserServer)
+	phone := types.NewJID("12025550101", types.DefaultUserServer)
 	resolver := fakeLIDResolver{phones: map[types.JID]types.JID{lid: phone}}
 
 	got, ok, err := ExtractPrivateInput(ctx, &events.Message{
@@ -261,14 +261,14 @@ func TestExtractPrivateInputAllowsOutgoingSelfLID(t *testing.T) {
 			},
 		},
 		Message: &waE2E.Message{Conversation: &text},
-	}, testAllowedPhones("919506726190"), resolver, []types.JID{phone, lid}, nil)
+	}, testAllowedPhones("12025550101"), resolver, []types.JID{phone, lid}, nil)
 	if err != nil {
 		t.Fatalf("ExtractPrivateInput() error = %v", err)
 	}
 	if !ok {
 		t.Fatal("ExtractPrivateInput() ok = false, want true")
 	}
-	if got.Phone != "919506726190" {
+	if got.Phone != "12025550101" {
 		t.Fatalf("Phone = %q, want resolved phone", got.Phone)
 	}
 }
@@ -285,7 +285,7 @@ func TestExtractPrivateInputLIDResolutionError(t *testing.T) {
 			MessageSource: types.MessageSource{Chat: lid},
 		},
 		Message: &waE2E.Message{Conversation: &text},
-	}, testAllowedPhones("919506726190"), resolver, nil, nil)
+	}, testAllowedPhones("12025550101"), resolver, nil, nil)
 	if err == nil {
 		t.Fatal("ExtractPrivateInput() error = nil, want resolution error")
 	}

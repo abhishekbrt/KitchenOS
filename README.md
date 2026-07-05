@@ -27,7 +27,7 @@ Create `data/allowed_phones.txt` with one international phone number per line, w
 
 ```text
 # Allowed private-chat users
-919506726190
+12025550101
 ```
 
 ## Prompts

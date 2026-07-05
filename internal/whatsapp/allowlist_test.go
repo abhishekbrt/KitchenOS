@@ -10,9 +10,9 @@ func TestLoadAllowedPhones(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "allowed_phones.txt")
 	content := []byte(`
 # household
-919506726190
-+91 98765 43210 # spaces and plus are normalized
-919506726190
+12025550101
++1 202 555 0103 # spaces and plus are normalized
+12025550101
 
 not-a-number
 `)
@@ -24,13 +24,13 @@ not-a-number
 	if err != nil {
 		t.Fatalf("LoadAllowedPhones() error = %v", err)
 	}
-	if !allowed.Contains("919506726190") {
+	if !allowed.Contains("12025550101") {
 		t.Fatal("Contains() false for listed phone")
 	}
-	if !allowed.Contains("+91 98765 43210") {
+	if !allowed.Contains("+1 202 555 0103") {
 		t.Fatal("Contains() false for normalized phone")
 	}
-	if allowed.Contains("919123456789") {
+	if allowed.Contains("12025550102") {
 		t.Fatal("Contains() true for unlisted phone")
 	}
 }
