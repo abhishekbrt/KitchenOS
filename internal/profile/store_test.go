@@ -23,6 +23,12 @@ func TestNormalizeProfileNormalizesFields(t *testing.T) {
 		CookingTimePreference: " 30 minutes ",
 		CookingSkillLevel:     " beginner ",
 		KitchenEquipment:      []string{" pressure cooker ", "Pressure Cooker"},
+		HealthProfileConsent:  true,
+		HealthHeight:          " 172 cm ",
+		HealthWeight:          " 78 kg ",
+		HealthAge:             " 32 ",
+		HealthGender:          " male ",
+		HealthActivityLevel:   " lightly active ",
 	}
 
 	normalizeProfile(&profile, "user-1", now)
@@ -54,6 +60,29 @@ func TestNormalizeProfileNormalizesFields(t *testing.T) {
 		t.Fatalf("CookingSkillLevel = %q, want beginner", profile.CookingSkillLevel)
 	}
 	assertStrings(t, profile.KitchenEquipment, []string{"pressure cooker"})
+	if !profile.HealthProfileConsent {
+		t.Fatal("HealthProfileConsent = false, want true")
+	}
+	if profile.HealthHeight != "172 cm" || profile.HealthWeight != "78 kg" || profile.HealthAge != "32" || profile.HealthGender != "male" || profile.HealthActivityLevel != "lightly active" {
+		t.Fatalf("health profile = height %q weight %q age %q gender %q activity %q", profile.HealthHeight, profile.HealthWeight, profile.HealthAge, profile.HealthGender, profile.HealthActivityLevel)
+	}
+}
+
+func TestNormalizeProfileClearsHealthFieldsWithoutConsent(t *testing.T) {
+	now := time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC)
+	profile := Profile{
+		HealthHeight:        "172 cm",
+		HealthWeight:        "78 kg",
+		HealthAge:           "32",
+		HealthGender:        "male",
+		HealthActivityLevel: "lightly active",
+	}
+
+	normalizeProfile(&profile, "user-1", now)
+
+	if profile.HealthHeight != "" || profile.HealthWeight != "" || profile.HealthAge != "" || profile.HealthGender != "" || profile.HealthActivityLevel != "" {
+		t.Fatalf("health profile was not cleared without consent: %#v", profile)
+	}
 }
 
 func TestIngredientListAcceptsLegacyStringArrays(t *testing.T) {

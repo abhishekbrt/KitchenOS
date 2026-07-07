@@ -16,7 +16,7 @@ const (
 	// DefaultFallbackReply is sent when the model cannot produce a reply.
 	DefaultFallbackReply = "I could not think through that right now. Please try again in a moment."
 	// DefaultUnsupportedModalityReply is sent when the configured model cannot process an input modality.
-	DefaultUnsupportedModalityReply = "I don't have the capability to analyze images with the current model."
+	DefaultUnsupportedModalityReply = "I can't analyze images with the current setup."
 )
 
 var (

@@ -63,6 +63,7 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 - Keeps the latest 20 conversation messages in an active RAM cache with SQLite write-through.
 - Persists each user's food profile in the KitchenOS SQLite app database.
 - Saves explicit v1 cooking facts: ingredients, likes/dislikes, goals, recent meals, and practical cooking constraints.
+- Saves basic health profile facts only after explicit opt-in, using the existing profile memory table.
 - Does not store raw WhatsApp phone numbers in profile identity fields; user rows are keyed by a session hash.
 
 ## Food Profile Memory
@@ -71,7 +72,11 @@ KitchenOS creates one local SQLite profile row per allowlisted private-chat user
 
 The model receives a compact profile summary before each response. V1 stores only cooking-relevant facts: household/family size, dietary rules, food preferences, goals, restrictions, available ingredients, recent meals, cooking time preference, cooking skill level, and kitchen equipment.
 
+With explicit opt-in, the same profile can also remember basic health facts for food suggestions: height, weight, age, gender, and activity level. These are used only for general meal fit, practical portions, satiety, and goal alignment. KitchenOS does not store medical conditions, medications, lab values, or health records, and it should not provide diagnosis, treatment, or medical advice.
+
 When a user explicitly states available ingredients, dietary restrictions, food preferences, goals, recent meals, or corrections, the model can call the built-in `update_food_profile` tool to update the SQLite profile before recommending recipes.
+
+When a user shares basic health facts without permission to remember them, KitchenOS can use those facts for the current reply but must ask before saving them. If the user grants permission, `update_food_profile` records `health_consent` plus the provided `health_*` memory categories in the existing `user_memories` table. Revoking health profile consent clears the saved health fields.
 
 Available ingredients are stored as structured pantry items with separate `name` and optional human-readable `quantity`, for example `{ "name": "tomato", "quantity": "1 kg" }`.
 

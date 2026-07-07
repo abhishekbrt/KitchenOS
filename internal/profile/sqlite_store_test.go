@@ -28,6 +28,12 @@ func TestSQLiteStoreUpdateNormalizesAndRoundTrips(t *testing.T) {
 		profile.CookingTimePreference = " 30 minutes "
 		profile.CookingSkillLevel = " beginner "
 		profile.KitchenEquipment = []string{" pressure cooker "}
+		profile.HealthProfileConsent = true
+		profile.HealthHeight = " 172 cm "
+		profile.HealthWeight = " 78 kg "
+		profile.HealthAge = " 32 "
+		profile.HealthGender = " male "
+		profile.HealthActivityLevel = " lightly active "
 		return nil
 	})
 	if err != nil {
@@ -56,6 +62,12 @@ func TestSQLiteStoreUpdateNormalizesAndRoundTrips(t *testing.T) {
 		t.Fatalf("recent meals = %#v, want dal tadka", profile.WhatIAteRecently)
 	}
 	assertStrings(t, profile.KitchenEquipment, []string{"pressure cooker"})
+	if !profile.HealthProfileConsent {
+		t.Fatal("HealthProfileConsent = false, want true")
+	}
+	if profile.HealthHeight != "172 cm" || profile.HealthWeight != "78 kg" || profile.HealthAge != "32" || profile.HealthGender != "male" || profile.HealthActivityLevel != "lightly active" {
+		t.Fatalf("health profile = height %q weight %q age %q gender %q activity %q", profile.HealthHeight, profile.HealthWeight, profile.HealthAge, profile.HealthGender, profile.HealthActivityLevel)
+	}
 
 	var userCount, memoryCount, ingredientCount, mealCount int
 	if err := store.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
@@ -72,6 +84,14 @@ func TestSQLiteStoreUpdateNormalizesAndRoundTrips(t *testing.T) {
 	}
 	if userCount != 1 || memoryCount == 0 || ingredientCount != 2 || mealCount != 1 {
 		t.Fatalf("row counts users=%d memories=%d ingredients=%d meals=%d", userCount, memoryCount, ingredientCount, mealCount)
+	}
+
+	var healthCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM user_memories WHERE category LIKE 'health_%'`).Scan(&healthCount); err != nil {
+		t.Fatalf("count health memories: %v", err)
+	}
+	if healthCount != 6 {
+		t.Fatalf("health memories = %d, want 6", healthCount)
 	}
 }
 

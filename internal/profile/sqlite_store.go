@@ -255,6 +255,18 @@ func (s *SQLiteStore) loadMemories(ctx context.Context, tx *sql.Tx, userID int64
 			profile.CookingSkillLevel = value
 		case "equipment":
 			profile.KitchenEquipment = append(profile.KitchenEquipment, value)
+		case "health_consent":
+			profile.HealthProfileConsent = strings.EqualFold(cleanFact(value), "granted")
+		case "health_height":
+			profile.HealthHeight = value
+		case "health_weight":
+			profile.HealthWeight = value
+		case "health_age":
+			profile.HealthAge = value
+		case "health_gender":
+			profile.HealthGender = value
+		case "health_activity_level":
+			profile.HealthActivityLevel = value
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -412,6 +424,26 @@ func (s *SQLiteStore) insertProfileMemories(ctx context.Context, tx *sql.Tx, use
 	}
 	for _, value := range profile.KitchenEquipment {
 		if err := add("equipment", value); err != nil {
+			return err
+		}
+	}
+	if profile.HealthProfileConsent {
+		if err := add("health_consent", "granted"); err != nil {
+			return err
+		}
+		if err := add("health_height", profile.HealthHeight); err != nil {
+			return err
+		}
+		if err := add("health_weight", profile.HealthWeight); err != nil {
+			return err
+		}
+		if err := add("health_age", profile.HealthAge); err != nil {
+			return err
+		}
+		if err := add("health_gender", profile.HealthGender); err != nil {
+			return err
+		}
+		if err := add("health_activity_level", profile.HealthActivityLevel); err != nil {
 			return err
 		}
 	}

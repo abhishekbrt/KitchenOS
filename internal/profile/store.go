@@ -36,6 +36,12 @@ type Profile struct {
 	CookingTimePreference string         `json:"cooking_time_preference,omitempty"`
 	CookingSkillLevel     string         `json:"cooking_skill_level,omitempty"`
 	KitchenEquipment      []string       `json:"kitchen_equipment,omitempty"`
+	HealthProfileConsent  bool           `json:"health_profile_consent,omitempty"`
+	HealthHeight          string         `json:"health_height,omitempty"`
+	HealthWeight          string         `json:"health_weight,omitempty"`
+	HealthAge             string         `json:"health_age,omitempty"`
+	HealthGender          string         `json:"health_gender,omitempty"`
+	HealthActivityLevel   string         `json:"health_activity_level,omitempty"`
 	CreatedAt             time.Time      `json:"created_at"`
 	UpdatedAt             time.Time      `json:"updated_at"`
 }
@@ -90,10 +96,27 @@ func normalizeProfile(profile *Profile, sessionID string, now time.Time) {
 	profile.CookingTimePreference = cleanFact(profile.CookingTimePreference)
 	profile.CookingSkillLevel = cleanFact(profile.CookingSkillLevel)
 	profile.KitchenEquipment = normalizeList(profile.KitchenEquipment)
+	if !profile.HealthProfileConsent {
+		clearHealthProfile(profile)
+	} else {
+		profile.HealthHeight = cleanFact(profile.HealthHeight)
+		profile.HealthWeight = cleanFact(profile.HealthWeight)
+		profile.HealthAge = cleanFact(profile.HealthAge)
+		profile.HealthGender = cleanFact(profile.HealthGender)
+		profile.HealthActivityLevel = cleanFact(profile.HealthActivityLevel)
+	}
 	if profile.CreatedAt.IsZero() {
 		profile.CreatedAt = now
 	}
 	profile.UpdatedAt = now
+}
+
+func clearHealthProfile(profile *Profile) {
+	profile.HealthHeight = ""
+	profile.HealthWeight = ""
+	profile.HealthAge = ""
+	profile.HealthGender = ""
+	profile.HealthActivityLevel = ""
 }
 
 func hashSessionID(sessionID string) string {

@@ -120,6 +120,170 @@ func TestUpdateToolExecuteSetsTrackedIngredientQuantity(t *testing.T) {
 	}
 }
 
+func TestUpdateToolBlocksHealthFactsWithoutConsent(t *testing.T) {
+	store := newTestSQLiteStore(t, time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC))
+
+	result, err := NewUpdateTool(store).Execute(context.Background(), agent.ToolRequest{
+		SessionID: "user-1",
+		Call: agent.ToolCall{
+			ID:   "call-1",
+			Name: UpdateToolName,
+			Arguments: map[string]any{
+				"health_height": "172 cm",
+				"health_weight": "78 kg",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(result.Content, "Health profile facts were not saved") {
+		t.Fatalf("result content = %q, want blocked health save message", result.Content)
+	}
+
+	profile, err := store.Load(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if profile.HealthProfileConsent || profile.HealthHeight != "" || profile.HealthWeight != "" {
+		t.Fatalf("health profile saved without consent: %#v", profile)
+	}
+}
+
+func TestUpdateToolGrantsHealthConsentAndSavesFacts(t *testing.T) {
+	store := newTestSQLiteStore(t, time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC))
+
+	result, err := NewUpdateTool(store).Execute(context.Background(), agent.ToolRequest{
+		SessionID: "user-1",
+		Call: agent.ToolCall{
+			ID:   "call-1",
+			Name: UpdateToolName,
+			Arguments: map[string]any{
+				"grant_health_profile_consent": true,
+				"health_height":                " 172 cm ",
+				"health_weight":                " 78 kg ",
+				"health_age":                   " 32 ",
+				"health_gender":                " male ",
+				"health_activity_level":        " lightly active ",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(result.Content, "Health profile consent: granted") || !strings.Contains(result.Content, "height 172 cm") {
+		t.Fatalf("result content = %q, want saved health profile summary", result.Content)
+	}
+
+	profile, err := store.Load(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !profile.HealthProfileConsent {
+		t.Fatal("HealthProfileConsent = false, want true")
+	}
+	if profile.HealthHeight != "172 cm" || profile.HealthWeight != "78 kg" || profile.HealthAge != "32" || profile.HealthGender != "male" || profile.HealthActivityLevel != "lightly active" {
+		t.Fatalf("health profile = height %q weight %q age %q gender %q activity %q", profile.HealthHeight, profile.HealthWeight, profile.HealthAge, profile.HealthGender, profile.HealthActivityLevel)
+	}
+}
+
+func TestUpdateToolClearsHealthFieldsAfterConsent(t *testing.T) {
+	store := newTestSQLiteStore(t, time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC))
+	if err := store.Save(context.Background(), "user-1", Profile{
+		HealthProfileConsent: true,
+		HealthHeight:         "172 cm",
+		HealthWeight:         "78 kg",
+		HealthAge:            "32",
+		HealthGender:         "male",
+	}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	_, err := NewUpdateTool(store).Execute(context.Background(), agent.ToolRequest{
+		SessionID: "user-1",
+		Call: agent.ToolCall{
+			ID:   "call-1",
+			Name: UpdateToolName,
+			Arguments: map[string]any{
+				"clear_health_weight":   true,
+				"health_activity_level": "moderately active",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	profile, err := store.Load(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !profile.HealthProfileConsent || profile.HealthWeight != "" || profile.HealthActivityLevel != "moderately active" {
+		t.Fatalf("health profile after clear/update = %#v", profile)
+	}
+
+	_, err = NewUpdateTool(store).Execute(context.Background(), agent.ToolRequest{
+		SessionID: "user-1",
+		Call: agent.ToolCall{
+			ID:   "call-2",
+			Name: UpdateToolName,
+			Arguments: map[string]any{
+				"clear_health_profile": true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	profile, err = store.Load(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !profile.HealthProfileConsent || profile.HealthHeight != "" || profile.HealthAge != "" || profile.HealthGender != "" || profile.HealthActivityLevel != "" {
+		t.Fatalf("health profile was not cleared while keeping consent: %#v", profile)
+	}
+}
+
+func TestUpdateToolRevokesHealthConsentAndClearsFacts(t *testing.T) {
+	store := newTestSQLiteStore(t, time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC))
+	if err := store.Save(context.Background(), "user-1", Profile{
+		HealthProfileConsent: true,
+		HealthHeight:         "172 cm",
+		HealthWeight:         "78 kg",
+		HealthAge:            "32",
+		HealthGender:         "male",
+		HealthActivityLevel:  "lightly active",
+	}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	result, err := NewUpdateTool(store).Execute(context.Background(), agent.ToolRequest{
+		SessionID: "user-1",
+		Call: agent.ToolCall{
+			ID:   "call-1",
+			Name: UpdateToolName,
+			Arguments: map[string]any{
+				"revoke_health_profile_consent": true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if strings.Contains(result.Content, "Health profile consent: granted") {
+		t.Fatalf("result content = %q, want revoked health consent omitted", result.Content)
+	}
+
+	profile, err := store.Load(context.Background(), "user-1")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if profile.HealthProfileConsent || profile.HealthHeight != "" || profile.HealthWeight != "" || profile.HealthAge != "" || profile.HealthGender != "" || profile.HealthActivityLevel != "" {
+		t.Fatalf("health profile was not revoked and cleared: %#v", profile)
+	}
+}
+
 func TestUpdateToolExecuteRequiresSessionID(t *testing.T) {
 	tool := NewUpdateTool(newTestSQLiteStore(t, time.Now()))
 
