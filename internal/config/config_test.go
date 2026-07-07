@@ -10,8 +10,8 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	t.Setenv("KITCHENOS_MODEL", "")
 	t.Setenv("KITCHENOS_WA_DB", "")
+	t.Setenv("KITCHENOS_APP_DB", "")
 	t.Setenv("KITCHENOS_MCP_CONFIG", "")
-	t.Setenv("KITCHENOS_PROFILE_DIR", "")
 	t.Setenv("KITCHENOS_ALLOWED_PHONES_FILE", "")
 
 	cfg := loadFromEnv()
@@ -25,11 +25,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.WhatsAppDB != DefaultWhatsAppDB {
 		t.Fatalf("WhatsAppDB = %q, want %q", cfg.WhatsAppDB, DefaultWhatsAppDB)
 	}
+	if cfg.AppDB != DefaultAppDB {
+		t.Fatalf("AppDB = %q, want %q", cfg.AppDB, DefaultAppDB)
+	}
 	if cfg.MCPConfig != DefaultMCPConfig {
 		t.Fatalf("MCPConfig = %q, want %q", cfg.MCPConfig, DefaultMCPConfig)
-	}
-	if cfg.ProfileDir != DefaultProfileDir {
-		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, DefaultProfileDir)
 	}
 	if cfg.AllowedPhonesFile != DefaultAllowedPhonesFile {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, DefaultAllowedPhonesFile)
@@ -40,12 +40,12 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "GEMINI_API_KEY")
 	unsetEnv(t, "KITCHENOS_MODEL")
 	unsetEnv(t, "KITCHENOS_WA_DB")
+	unsetEnv(t, "KITCHENOS_APP_DB")
 	unsetEnv(t, "KITCHENOS_MCP_CONFIG")
-	unsetEnv(t, "KITCHENOS_PROFILE_DIR")
 	unsetEnv(t, "KITCHENOS_ALLOWED_PHONES_FILE")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_PROFILE_DIR=file-users\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\n")
+	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -61,11 +61,11 @@ func TestLoadFiles(t *testing.T) {
 	if cfg.WhatsAppDB != "file.db" {
 		t.Fatalf("WhatsAppDB = %q, want %q", cfg.WhatsAppDB, "file.db")
 	}
+	if cfg.AppDB != "file-app.db" {
+		t.Fatalf("AppDB = %q, want %q", cfg.AppDB, "file-app.db")
+	}
 	if cfg.MCPConfig != "file-mcp.json" {
 		t.Fatalf("MCPConfig = %q, want %q", cfg.MCPConfig, "file-mcp.json")
-	}
-	if cfg.ProfileDir != "file-users" {
-		t.Fatalf("ProfileDir = %q, want %q", cfg.ProfileDir, "file-users")
 	}
 	if cfg.AllowedPhonesFile != "file-phones.txt" {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, "file-phones.txt")
@@ -100,8 +100,8 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey:      "test-key",
 				Model:             DefaultModel,
 				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
 				MCPConfig:         DefaultMCPConfig,
-				ProfileDir:        DefaultProfileDir,
 				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 		},
@@ -110,8 +110,8 @@ func TestValidate(t *testing.T) {
 			cfg: Config{
 				Model:             DefaultModel,
 				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
 				MCPConfig:         DefaultMCPConfig,
-				ProfileDir:        DefaultProfileDir,
 				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
@@ -121,8 +121,8 @@ func TestValidate(t *testing.T) {
 			cfg: Config{
 				GeminiAPIKey:      "test-key",
 				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
 				MCPConfig:         DefaultMCPConfig,
-				ProfileDir:        DefaultProfileDir,
 				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
@@ -132,8 +132,19 @@ func TestValidate(t *testing.T) {
 			cfg: Config{
 				GeminiAPIKey:      "test-key",
 				Model:             DefaultModel,
+				AppDB:             DefaultAppDB,
 				MCPConfig:         DefaultMCPConfig,
-				ProfileDir:        DefaultProfileDir,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
+			},
+			wantErr: true,
+		},
+		{
+			name: "missing app db",
+			cfg: Config{
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				MCPConfig:         DefaultMCPConfig,
 				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
@@ -144,18 +155,7 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey:      "test-key",
 				Model:             DefaultModel,
 				WhatsAppDB:        DefaultWhatsAppDB,
-				ProfileDir:        DefaultProfileDir,
-				AllowedPhonesFile: DefaultAllowedPhonesFile,
-			},
-			wantErr: true,
-		},
-		{
-			name: "missing profile dir",
-			cfg: Config{
-				GeminiAPIKey:      "test-key",
-				Model:             DefaultModel,
-				WhatsAppDB:        DefaultWhatsAppDB,
-				MCPConfig:         DefaultMCPConfig,
+				AppDB:             DefaultAppDB,
 				AllowedPhonesFile: DefaultAllowedPhonesFile,
 			},
 			wantErr: true,
@@ -166,8 +166,8 @@ func TestValidate(t *testing.T) {
 				GeminiAPIKey: "test-key",
 				Model:        DefaultModel,
 				WhatsAppDB:   DefaultWhatsAppDB,
+				AppDB:        DefaultAppDB,
 				MCPConfig:    DefaultMCPConfig,
-				ProfileDir:   DefaultProfileDir,
 			},
 			wantErr: true,
 		},

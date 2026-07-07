@@ -17,8 +17,8 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `GEMINI_API_KEY`: required Google AI Studio API key.
 - `KITCHENOS_MODEL`: optional Gemini model, defaults to `gemini-3.5-flash`.
 - `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
+- `KITCHENOS_APP_DB`: optional KitchenOS profile and chat memory SQLite path, defaults to `data/kitchenos.db`.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
-- `KITCHENOS_PROFILE_DIR`: optional JSON user food profile directory, defaults to `data/users`.
 - `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
 
 The app loads these values from `.env` first. Already-exported environment variables take precedence.
@@ -60,20 +60,25 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 - Accepts text and image messages from allowlisted private chats, with image analysis available when the configured model supports image input.
 - Ignores groups, unlisted private chats, outgoing messages to other private chats, empty messages, unsupported media, and bot-sent messages.
 - Responds in the linked account's own "Message yourself" chat when that phone number is allowlisted.
-- Keeps the latest 20 in-process conversation messages in context.
-- Persists each user's food profile as one JSON file under `KITCHENOS_PROFILE_DIR`.
-- Saves explicit food facts for onboarding, "what I have", "what I can't eat", and "what I ate recently".
-- Does not persist full chat history to disk.
+- Keeps the latest 20 conversation messages in an active RAM cache with SQLite write-through.
+- Persists each user's food profile in the KitchenOS SQLite app database.
+- Saves explicit v1 cooking facts: ingredients, likes/dislikes, goals, recent meals, and practical cooking constraints.
+- Saves basic health profile facts only after explicit opt-in, using the existing profile memory table.
+- Does not store raw WhatsApp phone numbers in profile identity fields; user rows are keyed by a session hash.
 
 ## Food Profile Memory
 
-KitchenOS creates one local JSON profile file per allowlisted private-chat user. Filenames are based on a SHA-256 hash of the canonical WhatsApp phone session ID, so raw phone numbers are not used as filenames.
+KitchenOS creates one local SQLite profile row per allowlisted private-chat user. User rows are based on a SHA-256 hash of the canonical WhatsApp phone session ID, so raw phone numbers are not stored as profile identifiers.
 
-The model receives a compact profile summary before each response. New users get soft onboarding prompts, at most two questions at a time, to collect preferred name, household/family size, dietary preferences, restrictions, available ingredients, cooking time preference, cooking skill level, and kitchen equipment.
+The model receives a compact profile summary before each response. V1 stores only cooking-relevant facts: household/family size, dietary rules, food preferences, goals, restrictions, available ingredients, recent meals, cooking time preference, cooking skill level, and kitchen equipment.
 
-When a user explicitly answers onboarding questions, states available ingredients, dietary restrictions, recent meals, or corrections, the model can call the built-in `update_food_profile` tool to update the JSON file before recommending recipes. Users can skip onboarding fields, and KitchenOS will stop asking skipped setup questions.
+With explicit opt-in, the same profile can also remember basic health facts for food suggestions: height, weight, age, gender, and activity level. These are used only for general meal fit, practical portions, satiety, and goal alignment. KitchenOS does not store medical conditions, medications, lab values, or health records, and it should not provide diagnosis, treatment, or medical advice.
 
-Available ingredients are stored as structured pantry items with separate `name` and optional `quantity`, for example `{ "name": "tomato", "quantity": "1 kg" }`.
+When a user explicitly states available ingredients, dietary restrictions, food preferences, goals, recent meals, or corrections, the model can call the built-in `update_food_profile` tool to update the SQLite profile before recommending recipes.
+
+When a user shares basic health facts without permission to remember them, KitchenOS can use those facts for the current reply but must ask before saving them. If the user grants permission, `update_food_profile` records `health_consent` plus the provided `health_*` memory categories in the existing `user_memories` table. Revoking health profile consent clears the saved health fields.
+
+Available ingredients are stored as structured pantry items with separate `name` and optional human-readable `quantity`, for example `{ "name": "tomato", "quantity": "1 kg" }`.
 
 When a user says they cooked or ate a meal, the model estimates tracked ingredient usage for the household size and updates remaining quantities. Basic Indian staples such as atta, rice, oil, salt, common spices, and basic masalas are assumed available unless the user explicitly tracks their quantities.
 
@@ -88,6 +93,6 @@ The app uses a small internal agent runtime:
 - `Message`, `RunRequest`, `RunResponse`: transport-neutral request/response types.
 - `Tool`, `SessionStore`, `EventSink`: extension points for future tools, memory, and tracing.
 
-The current runner is `OneStepRunner`: it calls the model, executes requested tools, and returns the final assistant message. It includes recent session history in the model context, but the history is in memory only and resets when the bot restarts. Persisted memory is intentionally left for later.
+The current runner is `OneStepRunner`: it calls the model, executes requested tools, and returns the final assistant message. It includes recent bounded session history in the model context, backed by the KitchenOS SQLite app database.
 
 The first built-in tool is `current_time`, which returns the server-local time as JSON with `time`, `timezone`, and `unix` fields.

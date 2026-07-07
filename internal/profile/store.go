@@ -5,13 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -20,33 +15,35 @@ const (
 	MaxRecentMeals = 20
 )
 
-var onboardingFields = []string{
-	"preferred_name",
-	"household",
-	"dietary_preferences",
-	"what_i_cant_eat",
-	"what_i_have",
-	"cooking_time_preference",
-	"cooking_skill_level",
-	"kitchen_equipment",
+// Store persists food profiles for one transport session.
+type Store interface {
+	Load(ctx context.Context, sessionID string) (Profile, error)
+	Save(ctx context.Context, sessionID string, profile Profile) error
+	Update(ctx context.Context, sessionID string, update func(*Profile) error) error
 }
 
 // Profile stores food facts for one WhatsApp user/session.
 type Profile struct {
-	Version               int              `json:"version"`
-	SessionIDHash         string           `json:"session_id_hash"`
-	PreferredName         string           `json:"preferred_name,omitempty"`
-	Household             string           `json:"household,omitempty"`
-	DietaryPreferences    []string         `json:"dietary_preferences,omitempty"`
-	WhatIHave             IngredientList   `json:"what_i_have"`
-	WhatICantEat          []string         `json:"what_i_cant_eat"`
-	WhatIAteRecently      []RecentMeal     `json:"what_i_ate_recently"`
-	CookingTimePreference string           `json:"cooking_time_preference,omitempty"`
-	CookingSkillLevel     string           `json:"cooking_skill_level,omitempty"`
-	KitchenEquipment      []string         `json:"kitchen_equipment,omitempty"`
-	Onboarding            OnboardingStatus `json:"onboarding"`
-	CreatedAt             time.Time        `json:"created_at"`
-	UpdatedAt             time.Time        `json:"updated_at"`
+	Version               int            `json:"version"`
+	SessionIDHash         string         `json:"session_id_hash"`
+	Household             string         `json:"household,omitempty"`
+	DietaryPreferences    []string       `json:"dietary_preferences,omitempty"`
+	FoodPreferences       []string       `json:"food_preferences,omitempty"`
+	Goals                 []string       `json:"goals,omitempty"`
+	WhatIHave             IngredientList `json:"what_i_have"`
+	WhatICantEat          []string       `json:"what_i_cant_eat"`
+	WhatIAteRecently      []RecentMeal   `json:"what_i_ate_recently"`
+	CookingTimePreference string         `json:"cooking_time_preference,omitempty"`
+	CookingSkillLevel     string         `json:"cooking_skill_level,omitempty"`
+	KitchenEquipment      []string       `json:"kitchen_equipment,omitempty"`
+	HealthProfileConsent  bool           `json:"health_profile_consent,omitempty"`
+	HealthHeight          string         `json:"health_height,omitempty"`
+	HealthWeight          string         `json:"health_weight,omitempty"`
+	HealthAge             string         `json:"health_age,omitempty"`
+	HealthGender          string         `json:"health_gender,omitempty"`
+	HealthActivityLevel   string         `json:"health_activity_level,omitempty"`
+	CreatedAt             time.Time      `json:"created_at"`
+	UpdatedAt             time.Time      `json:"updated_at"`
 }
 
 // RecentMeal records a meal the user said they ate.
@@ -61,10 +58,10 @@ type Ingredient struct {
 	Quantity string `json:"quantity,omitempty"`
 }
 
-// IngredientList accepts both the current structured JSON shape and old string arrays.
+// IngredientList accepts both structured tool input and older string arrays.
 type IngredientList []Ingredient
 
-// UnmarshalJSON preserves compatibility with older profiles that stored ingredients as strings.
+// UnmarshalJSON accepts either structured ingredients or simple ingredient strings.
 func (l *IngredientList) UnmarshalJSON(data []byte) error {
 	var structured []Ingredient
 	if err := json.Unmarshal(data, &structured); err == nil {
@@ -84,189 +81,42 @@ func (l *IngredientList) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// OnboardingStatus tracks soft onboarding progress.
-type OnboardingStatus struct {
-	CompletedFields []string   `json:"completed_fields,omitempty"`
-	SkippedFields   []string   `json:"skipped_fields,omitempty"`
-	LastPrompted    []string   `json:"last_prompted_fields,omitempty"`
-	CompletedAt     *time.Time `json:"completed_at,omitempty"`
-}
-
-// FileStore stores one JSON profile file per session.
-type FileStore struct {
-	dir string
-	now func() time.Time
-	mu  sync.Mutex
-}
-
-// NewFileStore creates a file-backed profile store.
-func NewFileStore(dir string) *FileStore {
-	if dir == "" {
-		dir = "data/users"
-	}
-	return &FileStore{
-		dir: dir,
-		now: time.Now,
-	}
-}
-
-func newFileStoreWithClock(dir string, now func() time.Time) *FileStore {
-	store := NewFileStore(dir)
-	if now != nil {
-		store.now = now
-	}
-	return store
-}
-
-// Load returns the profile for sessionID, creating the JSON file if missing.
-func (s *FileStore) Load(ctx context.Context, sessionID string) (Profile, error) {
-	if err := ctx.Err(); err != nil {
-		return Profile{}, err
-	}
-	if strings.TrimSpace(sessionID) == "" {
-		return Profile{}, errors.New("profile session ID is required")
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	missing := false
-	profile, err := s.loadUnlocked(sessionID)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return Profile{}, err
-		}
-		missing = true
-		now := s.now()
-		profile = Profile{
-			Version:       Version,
-			SessionIDHash: hashSessionID(sessionID),
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-	}
-	s.normalize(&profile, sessionID)
-	if missing {
-		if err := s.saveUnlocked(sessionID, profile); err != nil {
-			return Profile{}, err
-		}
-	}
-	return cloneProfile(profile), nil
-}
-
-// Save stores profile for sessionID after normalization.
-func (s *FileStore) Save(ctx context.Context, sessionID string, profile Profile) error {
-	return s.Update(ctx, sessionID, func(current *Profile) error {
-		*current = cloneProfile(profile)
-		return nil
-	})
-}
-
-// Update loads, mutates, normalizes, and saves a profile.
-func (s *FileStore) Update(ctx context.Context, sessionID string, update func(*Profile) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(sessionID) == "" {
-		return errors.New("profile session ID is required")
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	profile, err := s.loadUnlocked(sessionID)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		now := s.now()
-		profile = Profile{
-			Version:       Version,
-			SessionIDHash: hashSessionID(sessionID),
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-	}
-	if update != nil {
-		if err := update(&profile); err != nil {
-			return err
-		}
-	}
-	s.normalize(&profile, sessionID)
-	return s.saveUnlocked(sessionID, profile)
-}
-
-func (s *FileStore) loadUnlocked(sessionID string) (Profile, error) {
-	path := s.path(sessionID)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Profile{}, err
-	}
-
-	var profile Profile
-	if err := json.Unmarshal(data, &profile); err != nil {
-		return Profile{}, fmt.Errorf("parse profile: %w", err)
-	}
-	return profile, nil
-}
-
-func (s *FileStore) saveUnlocked(sessionID string, profile Profile) error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("create profile dir: %w", err)
-	}
-
-	data, err := json.MarshalIndent(profile, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal profile: %w", err)
-	}
-	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(s.dir, ".profile-*.json")
-	if err != nil {
-		return fmt.Errorf("create temp profile: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write temp profile: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("close temp profile: %w", err)
-	}
-	if err := os.Rename(tmpPath, s.path(sessionID)); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("save profile: %w", err)
-	}
-	return nil
-}
-
-func (s *FileStore) normalize(profile *Profile, sessionID string) {
-	now := s.now()
+func normalizeProfile(profile *Profile, sessionID string, now time.Time) {
 	if profile.Version == 0 {
 		profile.Version = Version
 	}
 	profile.SessionIDHash = hashSessionID(sessionID)
-	profile.PreferredName = cleanFact(profile.PreferredName)
 	profile.Household = cleanFact(profile.Household)
 	profile.DietaryPreferences = normalizeList(profile.DietaryPreferences)
+	profile.FoodPreferences = normalizeList(profile.FoodPreferences)
+	profile.Goals = normalizeList(profile.Goals)
 	profile.WhatIHave = normalizeIngredients(profile.WhatIHave)
 	profile.WhatICantEat = normalizeList(profile.WhatICantEat)
 	profile.WhatIAteRecently = normalizeRecentMeals(profile.WhatIAteRecently)
 	profile.CookingTimePreference = cleanFact(profile.CookingTimePreference)
 	profile.CookingSkillLevel = cleanFact(profile.CookingSkillLevel)
 	profile.KitchenEquipment = normalizeList(profile.KitchenEquipment)
-	syncCompletedOnboardingFields(profile)
-	normalizeOnboarding(&profile.Onboarding, now)
+	if !profile.HealthProfileConsent {
+		clearHealthProfile(profile)
+	} else {
+		profile.HealthHeight = cleanFact(profile.HealthHeight)
+		profile.HealthWeight = cleanFact(profile.HealthWeight)
+		profile.HealthAge = cleanFact(profile.HealthAge)
+		profile.HealthGender = cleanFact(profile.HealthGender)
+		profile.HealthActivityLevel = cleanFact(profile.HealthActivityLevel)
+	}
 	if profile.CreatedAt.IsZero() {
 		profile.CreatedAt = now
 	}
 	profile.UpdatedAt = now
 }
 
-func (s *FileStore) path(sessionID string) string {
-	return filepath.Join(s.dir, hashSessionID(sessionID)+".json")
+func clearHealthProfile(profile *Profile) {
+	profile.HealthHeight = ""
+	profile.HealthWeight = ""
+	profile.HealthAge = ""
+	profile.HealthGender = ""
+	profile.HealthActivityLevel = ""
 }
 
 func hashSessionID(sessionID string) string {
@@ -401,16 +251,11 @@ func cleanFact(value string) string {
 
 func cloneProfile(profile Profile) Profile {
 	profile.DietaryPreferences = append([]string(nil), profile.DietaryPreferences...)
+	profile.FoodPreferences = append([]string(nil), profile.FoodPreferences...)
+	profile.Goals = append([]string(nil), profile.Goals...)
 	profile.WhatIHave = append(IngredientList(nil), profile.WhatIHave...)
 	profile.WhatICantEat = append([]string(nil), profile.WhatICantEat...)
 	profile.WhatIAteRecently = append([]RecentMeal(nil), profile.WhatIAteRecently...)
 	profile.KitchenEquipment = append([]string(nil), profile.KitchenEquipment...)
-	profile.Onboarding.CompletedFields = append([]string(nil), profile.Onboarding.CompletedFields...)
-	profile.Onboarding.SkippedFields = append([]string(nil), profile.Onboarding.SkippedFields...)
-	profile.Onboarding.LastPrompted = append([]string(nil), profile.Onboarding.LastPrompted...)
-	if profile.Onboarding.CompletedAt != nil {
-		completedAt := *profile.Onboarding.CompletedAt
-		profile.Onboarding.CompletedAt = &completedAt
-	}
 	return profile
 }

@@ -57,7 +57,7 @@ func (p *Provider) Generate(ctx context.Context, req agent.ModelRequest) (agent.
 	hasImageInput := hasImageAttachments(req.Messages)
 
 	config := &genai.GenerateContentConfig{
-		MaxOutputTokens: 768,
+		MaxOutputTokens: 384,
 	}
 	if systemPrompt != "" {
 		config.SystemInstruction = genai.NewContentFromText(systemPrompt, genai.RoleUser)

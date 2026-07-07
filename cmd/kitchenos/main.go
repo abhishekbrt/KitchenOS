@@ -44,7 +44,15 @@ func run(logger *log.Logger) error {
 		return fmt.Errorf("initialize gemini provider: %w", err)
 	}
 
-	profileStore := profile.NewFileStore(cfg.ProfileDir)
+	profileStore, err := profile.NewSQLiteStore(cfg.AppDB)
+	if err != nil {
+		return fmt.Errorf("initialize profile store: %w", err)
+	}
+	defer func() {
+		if err := profileStore.Close(); err != nil {
+			logger.Printf("close profile store: %v", err)
+		}
+	}()
 	agentTools := []agent.Tool{
 		tools.NewCurrentTimeTool(),
 		profile.NewUpdateTool(profileStore),
@@ -67,6 +75,10 @@ func run(logger *log.Logger) error {
 		logger.Printf("MCP config %s not found; MCP disabled", cfg.MCPConfig)
 	}
 
+	sqliteSessions := profile.NewSQLiteSessionStore(profileStore, agent.DefaultMaxSessionMessages)
+	sessions := profile.NewCachedSessionStore(sqliteSessions, agent.DefaultMaxSessionMessages, profile.DefaultActiveSessionTimeout)
+	sessions.StartCleanup(ctx, profile.DefaultSessionCleanupInterval)
+
 	runner, err := agent.NewOneStepRunner(agent.AgentSpec{
 		Name:         agent.DefaultAgentName,
 		Instructions: appInstructions(),
@@ -76,7 +88,7 @@ func run(logger *log.Logger) error {
 			tools.NewCurrentTimeContextProvider(),
 			profile.NewContextProvider(profileStore),
 		},
-		Sessions: agent.NewMemorySessionStore(agent.DefaultMaxSessionMessages),
+		Sessions: sessions,
 		Events:   agent.NewLogEventSink(logger),
 		MaxTurns: 2,
 	})

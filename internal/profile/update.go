@@ -7,35 +7,49 @@ import (
 
 // Update describes deterministic changes to a profile.
 type Update struct {
-	PreferredName                string
-	Household                    string
-	AddDietaryPreferences        []string
-	RemoveDietaryPreferences     []string
-	AddWhatIHave                 IngredientList
-	SetWhatIHave                 IngredientList
-	RemoveWhatIHave              []string
-	AddWhatICantEat              []string
-	RemoveWhatICantEat           []string
-	AddWhatIAteRecently          []string
-	RemoveWhatIAteRecently       []string
-	CookingTimePreference        string
-	CookingSkillLevel            string
-	AddKitchenEquipment          []string
-	RemoveKitchenEquipment       []string
-	CompletedOnboardingFields    []string
-	SkippedOnboardingFields      []string
-	LastPromptedOnboardingFields []string
+	Household                  string
+	AddDietaryPreferences      []string
+	RemoveDietaryPreferences   []string
+	AddFoodPreferences         []string
+	RemoveFoodPreferences      []string
+	AddGoals                   []string
+	RemoveGoals                []string
+	AddWhatIHave               IngredientList
+	SetWhatIHave               IngredientList
+	RemoveWhatIHave            []string
+	AddWhatICantEat            []string
+	RemoveWhatICantEat         []string
+	AddWhatIAteRecently        []string
+	RemoveWhatIAteRecently     []string
+	CookingTimePreference      string
+	CookingSkillLevel          string
+	AddKitchenEquipment        []string
+	RemoveKitchenEquipment     []string
+	GrantHealthProfileConsent  bool
+	RevokeHealthProfileConsent bool
+	ClearHealthProfile         bool
+	HealthHeight               string
+	HealthWeight               string
+	HealthAge                  string
+	HealthGender               string
+	HealthActivityLevel        string
+	ClearHealthHeight          bool
+	ClearHealthWeight          bool
+	ClearHealthAge             bool
+	ClearHealthGender          bool
+	ClearHealthActivityLevel   bool
 }
 
 func applyUpdate(profile *Profile, update Update, now time.Time) {
-	if value := cleanFact(update.PreferredName); value != "" {
-		profile.PreferredName = value
-	}
 	if value := cleanFact(update.Household); value != "" {
 		profile.Household = value
 	}
 	profile.DietaryPreferences = addFacts(profile.DietaryPreferences, update.AddDietaryPreferences)
 	profile.DietaryPreferences = removeFacts(profile.DietaryPreferences, update.RemoveDietaryPreferences)
+	profile.FoodPreferences = addFacts(profile.FoodPreferences, update.AddFoodPreferences)
+	profile.FoodPreferences = removeFacts(profile.FoodPreferences, update.RemoveFoodPreferences)
+	profile.Goals = addFacts(profile.Goals, update.AddGoals)
+	profile.Goals = removeFacts(profile.Goals, update.RemoveGoals)
 	profile.WhatIHave = addIngredients(profile.WhatIHave, update.AddWhatIHave)
 	profile.WhatIHave = addIngredients(profile.WhatIHave, update.SetWhatIHave)
 	profile.WhatIHave = removeIngredients(profile.WhatIHave, update.RemoveWhatIHave)
@@ -51,10 +65,51 @@ func applyUpdate(profile *Profile, update Update, now time.Time) {
 	}
 	profile.KitchenEquipment = addFacts(profile.KitchenEquipment, update.AddKitchenEquipment)
 	profile.KitchenEquipment = removeFacts(profile.KitchenEquipment, update.RemoveKitchenEquipment)
-	profile.Onboarding.CompletedFields = addFacts(profile.Onboarding.CompletedFields, update.CompletedOnboardingFields)
-	profile.Onboarding.SkippedFields = addFacts(profile.Onboarding.SkippedFields, update.SkippedOnboardingFields)
-	if len(update.LastPromptedOnboardingFields) > 0 {
-		profile.Onboarding.LastPrompted = update.LastPromptedOnboardingFields
+	applyHealthUpdate(profile, update)
+}
+
+func applyHealthUpdate(profile *Profile, update Update) {
+	if update.GrantHealthProfileConsent {
+		profile.HealthProfileConsent = true
+	}
+	if update.ClearHealthProfile {
+		clearHealthProfile(profile)
+	}
+	if profile.HealthProfileConsent {
+		if update.ClearHealthHeight {
+			profile.HealthHeight = ""
+		}
+		if update.ClearHealthWeight {
+			profile.HealthWeight = ""
+		}
+		if update.ClearHealthAge {
+			profile.HealthAge = ""
+		}
+		if update.ClearHealthGender {
+			profile.HealthGender = ""
+		}
+		if update.ClearHealthActivityLevel {
+			profile.HealthActivityLevel = ""
+		}
+		if value := cleanFact(update.HealthHeight); value != "" {
+			profile.HealthHeight = value
+		}
+		if value := cleanFact(update.HealthWeight); value != "" {
+			profile.HealthWeight = value
+		}
+		if value := cleanFact(update.HealthAge); value != "" {
+			profile.HealthAge = value
+		}
+		if value := cleanFact(update.HealthGender); value != "" {
+			profile.HealthGender = value
+		}
+		if value := cleanFact(update.HealthActivityLevel); value != "" {
+			profile.HealthActivityLevel = value
+		}
+	}
+	if update.RevokeHealthProfileConsent {
+		clearHealthProfile(profile)
+		profile.HealthProfileConsent = false
 	}
 }
 
