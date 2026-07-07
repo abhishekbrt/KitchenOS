@@ -15,6 +15,11 @@ func TestSystemPrompt(t *testing.T) {
 			t.Fatalf("SystemPrompt() missing %q: %s", want, prompt)
 		}
 	}
+	for _, stale := range []string{"what_i_have", "what_i_ate_recently"} {
+		if strings.Contains(prompt, stale) {
+			t.Fatalf("SystemPrompt() contains stale storage term %q: %s", stale, prompt)
+		}
+	}
 }
 
 func TestProfileContextPrompt(t *testing.T) {
@@ -26,5 +31,8 @@ func TestProfileContextPrompt(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("ProfileContextPrompt() missing %q: %s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "what_i_have") {
+		t.Fatalf("ProfileContextPrompt() contains stale storage term: %s", prompt)
 	}
 }

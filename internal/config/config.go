@@ -12,10 +12,10 @@ const (
 	DefaultModel = "gemini-3.5-flash"
 	// DefaultWhatsAppDB is the SQLite path used for whatsmeow session state.
 	DefaultWhatsAppDB = "data/whatsapp.db"
+	// DefaultAppDB is the SQLite path used for KitchenOS profile and chat memory.
+	DefaultAppDB = "data/kitchenos.db"
 	// DefaultMCPConfig is the optional MCP server config path.
 	DefaultMCPConfig = "mcp.json"
-	// DefaultProfileDir is the directory used for file-backed user food profiles.
-	DefaultProfileDir = "data/users"
 	// DefaultAllowedPhonesFile is the local allowlist of private WhatsApp users.
 	DefaultAllowedPhonesFile = "data/allowed_phones.txt"
 )
@@ -25,8 +25,8 @@ type Config struct {
 	GeminiAPIKey      string
 	Model             string
 	WhatsAppDB        string
+	AppDB             string
 	MCPConfig         string
-	ProfileDir        string
 	AllowedPhonesFile string
 }
 
@@ -46,8 +46,8 @@ func loadFromEnv() Config {
 		GeminiAPIKey:      os.Getenv("GEMINI_API_KEY"),
 		Model:             os.Getenv("KITCHENOS_MODEL"),
 		WhatsAppDB:        os.Getenv("KITCHENOS_WA_DB"),
+		AppDB:             os.Getenv("KITCHENOS_APP_DB"),
 		MCPConfig:         os.Getenv("KITCHENOS_MCP_CONFIG"),
-		ProfileDir:        os.Getenv("KITCHENOS_PROFILE_DIR"),
 		AllowedPhonesFile: os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
 	}
 	if cfg.Model == "" {
@@ -56,11 +56,11 @@ func loadFromEnv() Config {
 	if cfg.WhatsAppDB == "" {
 		cfg.WhatsAppDB = DefaultWhatsAppDB
 	}
+	if cfg.AppDB == "" {
+		cfg.AppDB = DefaultAppDB
+	}
 	if cfg.MCPConfig == "" {
 		cfg.MCPConfig = DefaultMCPConfig
-	}
-	if cfg.ProfileDir == "" {
-		cfg.ProfileDir = DefaultProfileDir
 	}
 	if cfg.AllowedPhonesFile == "" {
 		cfg.AllowedPhonesFile = DefaultAllowedPhonesFile
@@ -79,11 +79,11 @@ func (c Config) Validate() error {
 	if c.WhatsAppDB == "" {
 		return errors.New("KITCHENOS_WA_DB must not be empty")
 	}
+	if c.AppDB == "" {
+		return errors.New("KITCHENOS_APP_DB must not be empty")
+	}
 	if c.MCPConfig == "" {
 		return errors.New("KITCHENOS_MCP_CONFIG must not be empty")
-	}
-	if c.ProfileDir == "" {
-		return errors.New("KITCHENOS_PROFILE_DIR must not be empty")
 	}
 	if c.AllowedPhonesFile == "" {
 		return errors.New("KITCHENOS_ALLOWED_PHONES_FILE must not be empty")
