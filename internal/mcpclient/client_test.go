@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -13,7 +13,7 @@ import (
 
 func TestNewRegistryWithConnectorContinuesAfterServerFailure(t *testing.T) {
 	var buf bytes.Buffer
-	logger := log.New(&buf, "", 0)
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: removeTime}))
 	goodSession := &fakeSession{
 		tools: []*mcp.Tool{{
 			Name:        "read_file",
@@ -44,10 +44,13 @@ func TestNewRegistryWithConnectorContinuesAfterServerFailure(t *testing.T) {
 	if spec.Name != "good__read_file" {
 		t.Fatalf("tool name = %q, want good__read_file", spec.Name)
 	}
-	if !strings.Contains(buf.String(), "mcp server bad connect failed") {
+	if !strings.Contains(buf.String(), "msg=mcp.server.connect_failed") || !strings.Contains(buf.String(), "server=bad") {
 		t.Fatalf("log = %q, want bad server failure", buf.String())
 	}
-	if !strings.Contains(buf.String(), "mcp server good connected with 1 discovered tool(s), 1 exposed tool(s)") {
+	if !strings.Contains(buf.String(), "msg=mcp.server.connected") ||
+		!strings.Contains(buf.String(), "server=good") ||
+		!strings.Contains(buf.String(), "discovered_tools=1") ||
+		!strings.Contains(buf.String(), "exposed_tools=1") {
 		t.Fatalf("log = %q, want good server startup", buf.String())
 	}
 }
@@ -91,4 +94,11 @@ func (f *fakeSession) CallTool(_ context.Context, params *mcp.CallToolParams) (*
 func (f *fakeSession) Close() error {
 	f.closed = true
 	return f.closeErr
+}
+
+func removeTime(_ []string, attr slog.Attr) slog.Attr {
+	if attr.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return attr
 }

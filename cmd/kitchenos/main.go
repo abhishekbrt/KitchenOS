@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,6 +11,7 @@ import (
 	"kitchenos/internal/agent"
 	"kitchenos/internal/config"
 	"kitchenos/internal/llm/gemini"
+	"kitchenos/internal/logging"
 	"kitchenos/internal/mcpclient"
 	"kitchenos/internal/profile"
 	"kitchenos/internal/tools"
@@ -19,22 +20,41 @@ import (
 )
 
 func main() {
-	logger := log.New(os.Stdout, "", log.LstdFlags)
+	cfg := config.Load()
+	logger, err := logging.New(os.Stdout, logging.Config{
+		Level:        cfg.LogLevel,
+		Format:       cfg.LogFormat,
+		Identifiers:  cfg.LogIdentifiers,
+		RedactionKey: cfg.LogRedactionKey,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "configure logger: %v\n", err)
+		os.Exit(1)
+	}
 
-	if err := run(logger); err != nil {
-		logger.Printf("error: %v", err)
+	if err := run(logger, cfg); err != nil {
+		logger.Error("app.failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *log.Logger) error {
+func run(logger *slog.Logger, cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg := config.Load()
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	logger.Info("app.starting",
+		"model", cfg.Model,
+		"whatsapp_db", cfg.WhatsAppDB,
+		"app_db", cfg.AppDB,
+		"mcp_config", cfg.MCPConfig,
+		"allowed_phones_file", cfg.AllowedPhonesFile,
+		"log_level", cfg.LogLevel,
+		"log_format", cfg.LogFormat,
+		"log_identifiers", cfg.LogIdentifiers,
+	)
 
 	model, err := gemini.New(ctx, gemini.Config{
 		APIKey: cfg.GeminiAPIKey,
@@ -50,7 +70,7 @@ func run(logger *log.Logger) error {
 	}
 	defer func() {
 		if err := profileStore.Close(); err != nil {
-			logger.Printf("close profile store: %v", err)
+			logger.Warn("profile.store.close_failed", "error", err)
 		}
 	}()
 	agentTools := []agent.Tool{
@@ -63,16 +83,16 @@ func run(logger *log.Logger) error {
 	}
 	var mcpRegistry *mcpclient.Registry
 	if ok {
-		logger.Printf("MCP config loaded from %s with %d server(s)", cfg.MCPConfig, len(mcpConfig.Servers))
+		logger.Info("mcp.config.loaded", "path", cfg.MCPConfig, "server_count", len(mcpConfig.Servers))
 		mcpRegistry = mcpclient.NewRegistry(ctx, mcpConfig, logger)
 		defer func() {
 			if err := mcpRegistry.Close(); err != nil {
-				logger.Printf("close mcp registry: %v", err)
+				logger.Warn("mcp.registry.close_failed", "error", err)
 			}
 		}()
 		agentTools = append(agentTools, mcpRegistry.Tools()...)
 	} else {
-		logger.Printf("MCP config %s not found; MCP disabled", cfg.MCPConfig)
+		logger.Info("mcp.config.disabled", "path", cfg.MCPConfig, "reason", "not_found")
 	}
 
 	sqliteSessions := profile.NewSQLiteSessionStore(profileStore, agent.DefaultMaxSessionMessages)
@@ -81,6 +101,7 @@ func run(logger *log.Logger) error {
 
 	runner, err := agent.NewOneStepRunner(agent.AgentSpec{
 		Name:         agent.DefaultAgentName,
+		ModelName:    cfg.Model,
 		Instructions: appInstructions(),
 		Model:        model,
 		Tools:        agentTools,

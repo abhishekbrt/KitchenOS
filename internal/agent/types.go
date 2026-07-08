@@ -133,6 +133,7 @@ type EventSink interface {
 // AgentSpec configures an agent runner.
 type AgentSpec struct {
 	Name         string
+	ModelName    string
 	Instructions string
 	Model        Model
 	Tools        []Tool
@@ -228,5 +229,7 @@ type RunEvent struct {
 	Message   string
 	Error     string
 	At        time.Time
+	Duration  time.Duration
 	Metadata  map[string]string
+	Attrs     map[string]any
 }

@@ -463,6 +463,20 @@ func TestOneStepRunnerExecutesToolCalls(t *testing.T) {
 	if sink.events[4].Metadata["tool"] != "current_time" || sink.events[4].Metadata["tool_call_id"] != "call-1" {
 		t.Fatalf("tool finished metadata = %#v", sink.events[4].Metadata)
 	}
+	assertEventAttr(t, sink.events, 0, "input_messages", 1)
+	assertEventAttr(t, sink.events, 0, "input_chars", len("what time is it?"))
+	assertEventAttr(t, sink.events, 1, "turn", 1)
+	assertEventAttr(t, sink.events, 1, "available_tools", 1)
+	assertEventAttr(t, sink.events, 2, "finish_reason", string(FinishReasonToolCalls))
+	assertEventAttr(t, sink.events, 2, "tool_call_count", 1)
+	assertEventAttr(t, sink.events, 2, "total_tokens", 3)
+	assertEventAttr(t, sink.events, 4, "result_chars", len(`{"time":"2026-07-03T10:00:00+05:30"}`))
+	assertEventAttr(t, sink.events, 5, "turn", 2)
+	assertEventAttr(t, sink.events, 6, "total_tokens", 9)
+	assertEventAttr(t, sink.events, 7, "model_calls", 2)
+	assertEventAttr(t, sink.events, 7, "tool_calls", 1)
+	assertEventAttr(t, sink.events, 7, "total_tokens", 12)
+	assertEventAttr(t, sink.events, 7, "reply_chars", len("It is 10:00."))
 
 	history, err := store.Load(context.Background(), "session")
 	if err != nil {
@@ -610,6 +624,21 @@ func assertEvents(t *testing.T, got []RunEvent, want []EventType) {
 		if got[i].Type != want[i] {
 			t.Fatalf("event[%d] = %q, want %q", i, got[i].Type, want[i])
 		}
+	}
+}
+
+func assertEventAttr(t *testing.T, events []RunEvent, index int, key string, want any) {
+	t.Helper()
+
+	if index >= len(events) {
+		t.Fatalf("event index %d out of range for %d events", index, len(events))
+	}
+	got, ok := events[index].Attrs[key]
+	if !ok {
+		t.Fatalf("event[%d].Attrs[%q] missing in %#v", index, key, events[index].Attrs)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event[%d].Attrs[%q] = %#v, want %#v", index, key, got, want)
 	}
 }
 

@@ -46,13 +46,14 @@ func NewOneStepRunner(spec AgentSpec) (*OneStepRunner, error) {
 func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, error) {
 	runID := req.RunID
 	if runID == "" {
-		runID = newRunID()
+		runID = NewRunID()
 	}
 	agentName := req.AgentName
 	if agentName == "" {
 		agentName = r.spec.Name
 	}
 
+	runStartedAt := time.Now()
 	events := make([]RunEvent, 0, 4)
 	emit := func(event RunEvent) {
 		event.RunID = runID
@@ -64,11 +65,48 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 		r.spec.Events.Emit(ctx, event)
 	}
 
-	emit(RunEvent{Type: EventRunStarted, Message: "agent run started", Metadata: req.Metadata})
+	inputStats := collectMessageStats(req.Input)
+	startAttrs := eventAttrs(
+		"input_messages", inputStats.messages,
+		"input_chars", inputStats.chars,
+		"attachment_count", inputStats.attachments,
+		"image_attachment_count", inputStats.imageAttachments,
+		"attachment_bytes", inputStats.attachmentBytes,
+	)
+	if req.SessionID != "" {
+		startAttrs["session_id"] = req.SessionID
+	}
+	emit(RunEvent{Type: EventRunStarted, Message: "agent run started", Metadata: req.Metadata, Attrs: startAttrs})
+
+	var usage Usage
+	var toolCalls []ToolCall
+	var output Message
+	var finishReason FinishReason
+	modelCalls := 0
+	runSummaryAttrs := func(reason FinishReason, replyChars int, failurePhase string) map[string]any {
+		attrs := eventAttrs(
+			"model_calls", modelCalls,
+			"tool_calls", len(toolCalls),
+			"finish_reason", string(reason),
+			"reply_chars", replyChars,
+		)
+		if failurePhase != "" {
+			attrs["failure_phase"] = failurePhase
+		}
+		addUsageAttrs(attrs, usage)
+		return attrs
+	}
 
 	input, err := normalizeInput(req.Input)
 	if err != nil {
-		emit(RunEvent{Type: EventRunFailed, Message: "agent input rejected", Error: err.Error(), Metadata: req.Metadata})
+		emit(RunEvent{
+			Type:     EventRunFailed,
+			Message:  "agent input rejected",
+			Error:    err.Error(),
+			Duration: time.Since(runStartedAt),
+			Metadata: req.Metadata,
+			Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "input"),
+		})
 		return RunResponse{
 			RunID:        runID,
 			Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -79,7 +117,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 
 	history, err := r.loadHistory(ctx, req.SessionID)
 	if err != nil {
-		emit(RunEvent{Type: EventRunFailed, Message: "session history load failed", Error: err.Error(), Metadata: req.Metadata})
+		emit(RunEvent{
+			Type:     EventRunFailed,
+			Message:  "session history load failed",
+			Error:    err.Error(),
+			Duration: time.Since(runStartedAt),
+			Metadata: req.Metadata,
+			Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "session_load"),
+		})
 		return RunResponse{
 			RunID:        runID,
 			Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -92,7 +137,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 	messages = append(messages, Message{Role: RoleSystem, Content: r.spec.Instructions})
 	contextMessages, err := r.loadContext(ctx, req)
 	if err != nil {
-		emit(RunEvent{Type: EventRunFailed, Message: "agent context load failed", Error: err.Error(), Metadata: req.Metadata})
+		emit(RunEvent{
+			Type:     EventRunFailed,
+			Message:  "agent context load failed",
+			Error:    err.Error(),
+			Duration: time.Since(runStartedAt),
+			Metadata: req.Metadata,
+			Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "context_load"),
+		})
 		return RunResponse{
 			RunID:        runID,
 			Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -105,13 +157,19 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 	messages = append(messages, input...)
 
 	toolSpecs, tools := r.toolSpecs()
-	var usage Usage
-	var toolCalls []ToolCall
-	var output Message
-	var finishReason FinishReason
 
 	for turn := 0; turn < r.spec.MaxTurns; turn++ {
-		emit(RunEvent{Type: EventModelStarted, Message: "model generation started", Metadata: req.Metadata})
+		turnNumber := turn + 1
+		modelAttrs := eventAttrs(
+			"turn", turnNumber,
+			"message_count", len(messages),
+			"available_tools", len(toolSpecs),
+		)
+		if r.spec.ModelName != "" {
+			modelAttrs["model"] = r.spec.ModelName
+		}
+		emit(RunEvent{Type: EventModelStarted, Message: "model generation started", Metadata: req.Metadata, Attrs: modelAttrs})
+		modelStartedAt := time.Now()
 		modelResp, err := r.spec.Model.Generate(ctx, ModelRequest{
 			RunID:     runID,
 			AgentName: agentName,
@@ -119,11 +177,39 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 			Tools:     toolSpecs,
 			Metadata:  req.Metadata,
 		})
+		modelCalls++
 		usage = addUsage(usage, modelResp.Usage)
+		modelDuration := time.Since(modelStartedAt)
 		if err != nil {
+			finishedAttrs := eventAttrs(
+				"turn", turnNumber,
+				"message_count", len(messages),
+				"available_tools", len(toolSpecs),
+				"finish_reason", string(FinishReasonError),
+				"tool_call_count", len(modelResp.ToolCalls),
+				"output_chars", len(modelResp.Message.Content),
+			)
+			if r.spec.ModelName != "" {
+				finishedAttrs["model"] = r.spec.ModelName
+			}
+			addUsageAttrs(finishedAttrs, modelResp.Usage)
+			emit(RunEvent{
+				Type:     EventModelFinished,
+				Message:  "model generation failed",
+				Error:    err.Error(),
+				Duration: modelDuration,
+				Metadata: req.Metadata,
+				Attrs:    finishedAttrs,
+			})
 			if errors.Is(err, ErrUnsupportedModality) {
 				output := Message{Role: RoleAssistant, Content: DefaultUnsupportedModalityReply}
-				emit(RunEvent{Type: EventRunFinished, Message: "model input modality unsupported", Metadata: req.Metadata})
+				emit(RunEvent{
+					Type:     EventRunFinished,
+					Message:  "model input modality unsupported",
+					Duration: time.Since(runStartedAt),
+					Metadata: req.Metadata,
+					Attrs:    runSummaryAttrs(FinishReasonError, len(output.Content), "unsupported_modality"),
+				})
 				return RunResponse{
 					RunID:        runID,
 					Output:       output,
@@ -132,7 +218,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 					Events:       events,
 				}, nil
 			}
-			emit(RunEvent{Type: EventRunFailed, Message: "model generation failed", Error: err.Error(), Metadata: req.Metadata})
+			emit(RunEvent{
+				Type:     EventRunFailed,
+				Message:  "model generation failed",
+				Error:    err.Error(),
+				Duration: time.Since(runStartedAt),
+				Metadata: req.Metadata,
+				Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "model_generation"),
+			})
 			return RunResponse{
 				RunID:        runID,
 				Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -141,7 +234,25 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 				Events:       events,
 			}, err
 		}
-		emit(RunEvent{Type: EventModelFinished, Message: "model generation finished", Metadata: req.Metadata})
+		modelFinishReason := modelResp.FinishReason
+		if len(modelResp.ToolCalls) > 0 {
+			modelFinishReason = FinishReasonToolCalls
+		} else if modelFinishReason == "" {
+			modelFinishReason = FinishReasonStop
+		}
+		finishedAttrs := eventAttrs(
+			"turn", turnNumber,
+			"message_count", len(messages),
+			"available_tools", len(toolSpecs),
+			"finish_reason", string(modelFinishReason),
+			"tool_call_count", len(modelResp.ToolCalls),
+			"output_chars", len(modelResp.Message.Content),
+		)
+		if r.spec.ModelName != "" {
+			finishedAttrs["model"] = r.spec.ModelName
+		}
+		addUsageAttrs(finishedAttrs, modelResp.Usage)
+		emit(RunEvent{Type: EventModelFinished, Message: "model generation finished", Duration: modelDuration, Metadata: req.Metadata, Attrs: finishedAttrs})
 
 		output = modelResp.Message
 		if output.Role == "" {
@@ -154,7 +265,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 			toolCalls = append(toolCalls, modelResp.ToolCalls...)
 			if turn == r.spec.MaxTurns-1 {
 				err := errors.New("model requested tool calls after max turns")
-				emit(RunEvent{Type: EventRunFailed, Message: "tool turn limit reached", Error: err.Error(), Metadata: req.Metadata})
+				emit(RunEvent{
+					Type:     EventRunFailed,
+					Message:  "tool turn limit reached",
+					Error:    err.Error(),
+					Duration: time.Since(runStartedAt),
+					Metadata: req.Metadata,
+					Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "tool_turn_limit"),
+				})
 				return RunResponse{
 					RunID:        runID,
 					Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -167,11 +285,27 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 
 			for _, call := range modelResp.ToolCalls {
 				toolMetadata := metadataWithTool(req.Metadata, call)
-				emit(RunEvent{Type: EventToolStarted, Message: "tool execution started", Metadata: toolMetadata})
+				toolAttrs := eventAttrs("turn", turnNumber)
+				emit(RunEvent{Type: EventToolStarted, Message: "tool execution started", Metadata: toolMetadata, Attrs: toolAttrs})
+				toolStartedAt := time.Now()
 				result, err := executeToolCall(ctx, tools, runID, req.SessionID, call)
 				if err != nil {
-					emit(RunEvent{Type: EventToolFinished, Message: "tool execution failed", Error: err.Error(), Metadata: toolMetadata})
-					emit(RunEvent{Type: EventRunFailed, Message: "tool execution failed", Error: err.Error(), Metadata: req.Metadata})
+					emit(RunEvent{
+						Type:     EventToolFinished,
+						Message:  "tool execution failed",
+						Error:    err.Error(),
+						Duration: time.Since(toolStartedAt),
+						Metadata: toolMetadata,
+						Attrs:    toolAttrs,
+					})
+					emit(RunEvent{
+						Type:     EventRunFailed,
+						Message:  "tool execution failed",
+						Error:    err.Error(),
+						Duration: time.Since(runStartedAt),
+						Metadata: req.Metadata,
+						Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "tool_execution"),
+					})
 					return RunResponse{
 						RunID:        runID,
 						Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -181,7 +315,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 						Events:       events,
 					}, err
 				}
-				emit(RunEvent{Type: EventToolFinished, Message: "tool execution finished", Metadata: toolMetadata})
+				finishedToolAttrs := eventAttrs("turn", turnNumber, "result_chars", len(result.Content))
+				emit(RunEvent{
+					Type:     EventToolFinished,
+					Message:  "tool execution finished",
+					Duration: time.Since(toolStartedAt),
+					Metadata: toolMetadata,
+					Attrs:    finishedToolAttrs,
+				})
 				messages = append(messages, Message{
 					Role:       RoleTool,
 					Content:    result.Content,
@@ -194,7 +335,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 
 		if output.Content == "" {
 			err := errors.New("model returned empty assistant message")
-			emit(RunEvent{Type: EventRunFailed, Message: "model response rejected", Error: err.Error(), Metadata: req.Metadata})
+			emit(RunEvent{
+				Type:     EventRunFailed,
+				Message:  "model response rejected",
+				Error:    err.Error(),
+				Duration: time.Since(runStartedAt),
+				Metadata: req.Metadata,
+				Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "model_response"),
+			})
 			return RunResponse{
 				RunID:        runID,
 				Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -210,7 +358,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 			finishReason = FinishReasonStop
 		}
 		if err := r.saveHistory(ctx, req.SessionID, history, input, output); err != nil {
-			emit(RunEvent{Type: EventRunFailed, Message: "session history save failed", Error: err.Error(), Metadata: req.Metadata})
+			emit(RunEvent{
+				Type:     EventRunFailed,
+				Message:  "session history save failed",
+				Error:    err.Error(),
+				Duration: time.Since(runStartedAt),
+				Metadata: req.Metadata,
+				Attrs:    runSummaryAttrs(FinishReasonError, len(output.Content), "session_save"),
+			})
 			return RunResponse{
 				RunID:        runID,
 				Output:       output,
@@ -220,7 +375,13 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 				Events:       events,
 			}, err
 		}
-		emit(RunEvent{Type: EventRunFinished, Message: "agent run finished", Metadata: req.Metadata})
+		emit(RunEvent{
+			Type:     EventRunFinished,
+			Message:  "agent run finished",
+			Duration: time.Since(runStartedAt),
+			Metadata: req.Metadata,
+			Attrs:    runSummaryAttrs(finishReason, len(output.Content), ""),
+		})
 
 		return RunResponse{
 			RunID:        runID,
@@ -233,7 +394,14 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 	}
 
 	err = errors.New("agent stopped before producing a final answer")
-	emit(RunEvent{Type: EventRunFailed, Message: "agent run failed", Error: err.Error(), Metadata: req.Metadata})
+	emit(RunEvent{
+		Type:     EventRunFailed,
+		Message:  "agent run failed",
+		Error:    err.Error(),
+		Duration: time.Since(runStartedAt),
+		Metadata: req.Metadata,
+		Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "runner"),
+	})
 	return RunResponse{
 		RunID:        runID,
 		Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
@@ -384,6 +552,53 @@ func addUsage(a, b Usage) Usage {
 		OutputTokens: a.OutputTokens + b.OutputTokens,
 		TotalTokens:  a.TotalTokens + b.TotalTokens,
 	}
+}
+
+type messageStats struct {
+	messages         int
+	chars            int
+	attachments      int
+	imageAttachments int
+	attachmentBytes  int
+}
+
+func collectMessageStats(messages []Message) messageStats {
+	var stats messageStats
+	stats.messages = len(messages)
+	for _, message := range messages {
+		stats.chars += len(message.Content)
+		for _, attachment := range message.Attachments {
+			stats.attachments++
+			stats.attachmentBytes += len(attachment.Data)
+			if attachment.Kind == AttachmentKindImage {
+				stats.imageAttachments++
+			}
+		}
+	}
+	return stats
+}
+
+func eventAttrs(pairs ...any) map[string]any {
+	attrs := make(map[string]any, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key, ok := pairs[i].(string)
+		if !ok || key == "" {
+			continue
+		}
+		attrs[key] = pairs[i+1]
+	}
+	return attrs
+}
+
+func addUsageAttrs(attrs map[string]any, usage Usage) {
+	attrs["input_tokens"] = usage.InputTokens
+	attrs["output_tokens"] = usage.OutputTokens
+	attrs["total_tokens"] = usage.TotalTokens
+}
+
+// NewRunID returns an opaque run identifier suitable for logs and transport metadata.
+func NewRunID() string {
+	return newRunID()
 }
 
 func newRunID() string {

@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
@@ -30,7 +31,7 @@ type Responder interface {
 }
 
 // Run connects the WhatsApp client and handles allowlisted private messages until ctx is canceled.
-func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, allowed *AllowedPhones, out io.Writer, logger *log.Logger) error {
+func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, allowed *AllowedPhones, out io.Writer, logger *slog.Logger) error {
 	if client == nil {
 		return fmt.Errorf("whatsapp client is required")
 	}
@@ -44,7 +45,7 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, all
 		out = io.Discard
 	}
 	if logger == nil {
-		logger = log.New(io.Discard, "", 0)
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
 	if client.Store.ID == nil {
@@ -61,12 +62,16 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, all
 		if !ok {
 			return
 		}
-		input, ok, err := ExtractPrivateInput(ctx, message, allowed, lidResolver(client), selfJIDs(client), sentMessages.Contains)
+		logger.Debug("whatsapp.message.received", whatsappMessageAttrs(message)...)
+		input, ok, reason, err := ExtractPrivateInputWithReason(ctx, message, allowed, lidResolver(client), selfJIDs(client), sentMessages.Contains)
 		if err != nil {
-			logger.Printf("resolve whatsapp private chat %s: %v", message.Info.Chat.String(), err)
+			attrs := append(whatsappMessageAttrs(message), "reason", string(reason), "error", err)
+			logger.Warn("whatsapp.message.ignored", attrs...)
 			return
 		}
 		if !ok {
+			attrs := append(whatsappMessageAttrs(message), "reason", string(reason))
+			logger.Debug("whatsapp.message.ignored", attrs...)
 			return
 		}
 		go handleMessage(ctx, client, responder, logger, sentMessages, message, input)
@@ -75,31 +80,70 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, all
 	if err := client.Connect(); err != nil {
 		return fmt.Errorf("connect whatsapp: %w", err)
 	}
-	logger.Println("KitchenOS WhatsApp bot is running")
+	logger.Info("app.ready", "transport", "whatsapp")
 
 	<-ctx.Done()
 	client.Disconnect()
+	logger.Info("app.shutdown", "transport", "whatsapp", "reason", ctx.Err())
 	return nil
 }
 
-func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *log.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
+func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *slog.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
+	startedAt := time.Now()
+	runID := agent.NewRunID()
+	acceptedAttrs := append(whatsappMessageAttrs(message),
+		"run_id", runID,
+		"user_phone", input.Phone,
+		"session_id", input.SessionID,
+		"input_chars", len(input.Text),
+		"has_image", input.Image != nil,
+	)
+	if input.Image != nil {
+		acceptedAttrs = append(acceptedAttrs,
+			"image_declared_bytes", input.Image.GetFileLength(),
+			"image_mime_type", imageMIMEType(input.Image),
+		)
+	}
+	logger.Info("whatsapp.message.accepted", acceptedAttrs...)
+
 	agentMessage := agent.Message{
 		Role:    agent.RoleUser,
 		Content: input.Text,
 	}
 	if input.Image != nil {
 		if input.Image.GetFileLength() > maxImageBytes {
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageTooLargeReply)
+			logger.Warn("whatsapp.image.too_large",
+				"run_id", runID,
+				"chat_jid", message.Info.Chat.String(),
+				"message_id", string(message.Info.ID),
+				"declared_bytes", input.Image.GetFileLength(),
+				"max_bytes", maxImageBytes,
+			)
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageTooLargeReply)
 			return
 		}
 		data, err := client.Download(ctx, input.Image)
 		if err != nil {
-			logger.Printf("download whatsapp image from %s: %v", message.Info.Chat.String(), err)
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageDownloadReply)
+			logger.Warn("whatsapp.image.download_failed",
+				"run_id", runID,
+				"chat_jid", message.Info.Chat.String(),
+				"message_id", string(message.Info.ID),
+				"declared_bytes", input.Image.GetFileLength(),
+				"mime_type", imageMIMEType(input.Image),
+				"error", err,
+			)
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageDownloadReply)
 			return
 		}
 		if len(data) > maxImageBytes {
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, imageTooLargeReply)
+			logger.Warn("whatsapp.image.too_large",
+				"run_id", runID,
+				"chat_jid", message.Info.Chat.String(),
+				"message_id", string(message.Info.ID),
+				"downloaded_bytes", len(data),
+				"max_bytes", maxImageBytes,
+			)
+			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageTooLargeReply)
 			return
 		}
 		agentMessage.Attachments = []agent.Attachment{{
@@ -110,7 +154,7 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 	}
 
 	resp, err := responder.Run(ctx, agent.RunRequest{
-		RunID:     string(message.Info.ID),
+		RunID:     runID,
 		SessionID: input.SessionID,
 		AgentName: agent.DefaultAgentName,
 		Input:     []agent.Message{agentMessage},
@@ -123,24 +167,53 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 		},
 	})
 	if err != nil {
-		logger.Printf("agent reply error for chat %s: %v", message.Info.Chat.String(), err)
+		logger.Error("agent.reply_failed",
+			"run_id", runID,
+			"chat_jid", message.Info.Chat.String(),
+			"user_phone", input.Phone,
+			"duration_ms", time.Since(startedAt).Milliseconds(),
+			"error", err,
+		)
 	}
 	reply := resp.Output.Content
 	if reply == "" {
+		logger.Warn("whatsapp.reply.skipped",
+			"run_id", runID,
+			"chat_jid", message.Info.Chat.String(),
+			"user_phone", input.Phone,
+			"reason", "empty_agent_reply",
+			"duration_ms", time.Since(startedAt).Milliseconds(),
+		)
 		return
 	}
-	sendReply(ctx, client, logger, sentMessages, message.Info.Chat, reply)
+	sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, reply)
 }
 
-func sendReply(ctx context.Context, client *whatsmeow.Client, logger *log.Logger, sentMessages *sentMessageCache, chat types.JID, reply string) {
+func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logger, sentMessages *sentMessageCache, chat types.JID, runID, reply string) {
+	startedAt := time.Now()
 	msgID := client.GenerateMessageID()
 	sentMessages.Add(msgID)
 	_, err := client.SendMessage(ctx, chat, &waE2E.Message{
 		Conversation: proto.String(reply),
 	}, whatsmeow.SendRequestExtra{ID: msgID})
 	if err != nil {
-		logger.Printf("send whatsapp reply to %s: %v", chat.String(), err)
+		logger.Warn("whatsapp.reply.send_failed",
+			"run_id", runID,
+			"chat_jid", chat.String(),
+			"message_id", string(msgID),
+			"reply_chars", len(reply),
+			"duration_ms", time.Since(startedAt).Milliseconds(),
+			"error", err,
+		)
+		return
 	}
+	logger.Info("whatsapp.reply.sent",
+		"run_id", runID,
+		"chat_jid", chat.String(),
+		"message_id", string(msgID),
+		"reply_chars", len(reply),
+		"duration_ms", time.Since(startedAt).Milliseconds(),
+	)
 }
 
 func imageMIMEType(image *waE2E.ImageMessage) string {
@@ -200,20 +273,33 @@ func (c *sentMessageCache) Contains(id types.MessageID) bool {
 	return ok
 }
 
-func printQREvents(qrChan <-chan whatsmeow.QRChannelItem, out io.Writer, logger *log.Logger) {
+func printQREvents(qrChan <-chan whatsmeow.QRChannelItem, out io.Writer, logger *slog.Logger) {
 	for evt := range qrChan {
 		switch evt.Event {
 		case "code":
 			_, _ = fmt.Fprintln(out, "Scan this QR code with WhatsApp Linked Devices:")
 			qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, out)
 		case "success":
-			logger.Println("WhatsApp login succeeded")
+			logger.Info("whatsapp.login.succeeded")
 		case "timeout":
-			logger.Println("WhatsApp QR login timed out")
+			logger.Warn("whatsapp.qr.timeout")
 		case "error":
-			logger.Printf("WhatsApp QR login error: %v", evt.Error)
+			logger.Warn("whatsapp.qr.error", "error", evt.Error)
 		default:
-			logger.Printf("WhatsApp QR event: %s", evt.Event)
+			logger.Debug("whatsapp.qr.event", "event", evt.Event)
 		}
+	}
+}
+
+func whatsappMessageAttrs(message *events.Message) []any {
+	if message == nil {
+		return nil
+	}
+	return []any{
+		"chat_jid", message.Info.Chat.String(),
+		"message_id", string(message.Info.ID),
+		"message_src", message.Info.SourceString(),
+		"is_group", message.Info.IsGroup,
+		"is_from_me", message.Info.IsFromMe,
 	}
 }

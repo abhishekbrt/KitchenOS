@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -18,6 +19,12 @@ const (
 	DefaultMCPConfig = "mcp.json"
 	// DefaultAllowedPhonesFile is the local allowlist of private WhatsApp users.
 	DefaultAllowedPhonesFile = "data/allowed_phones.txt"
+	// DefaultLogLevel is the minimum level emitted by the app logger.
+	DefaultLogLevel = "info"
+	// DefaultLogFormat is the human-readable stdout log format.
+	DefaultLogFormat = "text"
+	// DefaultLogIdentifiers redacts sensitive transport identifiers in logs.
+	DefaultLogIdentifiers = "redacted"
 )
 
 // Config contains runtime settings for the KitchenOS bot.
@@ -28,6 +35,10 @@ type Config struct {
 	AppDB             string
 	MCPConfig         string
 	AllowedPhonesFile string
+	LogLevel          string
+	LogFormat         string
+	LogIdentifiers    string
+	LogRedactionKey   string
 }
 
 // Load reads configuration from .env and environment variables.
@@ -49,6 +60,10 @@ func loadFromEnv() Config {
 		AppDB:             os.Getenv("KITCHENOS_APP_DB"),
 		MCPConfig:         os.Getenv("KITCHENOS_MCP_CONFIG"),
 		AllowedPhonesFile: os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
+		LogLevel:          os.Getenv("KITCHENOS_LOG_LEVEL"),
+		LogFormat:         os.Getenv("KITCHENOS_LOG_FORMAT"),
+		LogIdentifiers:    os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
+		LogRedactionKey:   os.Getenv("KITCHENOS_LOG_REDACTION_KEY"),
 	}
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
@@ -64,6 +79,15 @@ func loadFromEnv() Config {
 	}
 	if cfg.AllowedPhonesFile == "" {
 		cfg.AllowedPhonesFile = DefaultAllowedPhonesFile
+	}
+	if cfg.LogLevel == "" {
+		cfg.LogLevel = DefaultLogLevel
+	}
+	if cfg.LogFormat == "" {
+		cfg.LogFormat = DefaultLogFormat
+	}
+	if cfg.LogIdentifiers == "" {
+		cfg.LogIdentifiers = DefaultLogIdentifiers
 	}
 	return cfg
 }
@@ -88,5 +112,41 @@ func (c Config) Validate() error {
 	if c.AllowedPhonesFile == "" {
 		return errors.New("KITCHENOS_ALLOWED_PHONES_FILE must not be empty")
 	}
+	if !validLogLevel(c.LogLevel) {
+		return errors.New("KITCHENOS_LOG_LEVEL must be one of debug, info, warn, error")
+	}
+	if !validLogFormat(c.LogFormat) {
+		return errors.New("KITCHENOS_LOG_FORMAT must be text or json")
+	}
+	if !validLogIdentifiers(c.LogIdentifiers) {
+		return errors.New("KITCHENOS_LOG_IDENTIFIERS must be redacted or raw")
+	}
 	return nil
+}
+
+func validLogLevel(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "debug", "info", "warn", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func validLogFormat(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "text", "json":
+		return true
+	default:
+		return false
+	}
+}
+
+func validLogIdentifiers(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "redacted", "raw":
+		return true
+	default:
+		return false
+	}
 }

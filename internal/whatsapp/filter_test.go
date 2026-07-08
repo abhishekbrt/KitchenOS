@@ -219,6 +219,107 @@ func TestExtractPrivateInputImage(t *testing.T) {
 	}
 }
 
+func TestExtractPrivateInputWithReasonReportsIgnoredMessages(t *testing.T) {
+	ctx := context.Background()
+	text := "hello"
+	allowedJID := types.NewJID("12025550101", types.DefaultUserServer)
+	otherJID := types.NewJID("12025550102", types.DefaultUserServer)
+	groupJID := types.NewJID("120363000000000000", types.GroupServer)
+	allowed := testAllowedPhones("12025550101")
+
+	tests := []struct {
+		name         string
+		evt          *events.Message
+		botMessageID types.MessageID
+		wantReason   IgnoreReason
+	}{
+		{
+			name:       "nil event",
+			wantReason: IgnoreReasonNilMessage,
+		},
+		{
+			name: "group",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: allowedJID, IsGroup: true},
+				},
+				Message: &waE2E.Message{Conversation: &text},
+			},
+			wantReason: IgnoreReasonGroup,
+		},
+		{
+			name: "bot message",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					ID:            "bot-message-id",
+					MessageSource: types.MessageSource{Chat: allowedJID},
+				},
+				Message: &waE2E.Message{Conversation: &text},
+			},
+			botMessageID: "bot-message-id",
+			wantReason:   IgnoreReasonBotMessage,
+		},
+		{
+			name: "outgoing non self",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: otherJID, IsFromMe: true},
+				},
+				Message: &waE2E.Message{Conversation: &text},
+			},
+			wantReason: IgnoreReasonOutgoingNonSelf,
+		},
+		{
+			name: "not allowlisted",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: otherJID},
+				},
+				Message: &waE2E.Message{Conversation: &text},
+			},
+			wantReason: IgnoreReasonNotAllowlisted,
+		},
+		{
+			name: "unsupported chat",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: groupJID},
+				},
+				Message: &waE2E.Message{Conversation: &text},
+			},
+			wantReason: IgnoreReasonUnsupportedChat,
+		},
+		{
+			name: "empty or unsupported",
+			evt: &events.Message{
+				Info: types.MessageInfo{
+					MessageSource: types.MessageSource{Chat: allowedJID},
+				},
+				Message: &waE2E.Message{},
+			},
+			wantReason: IgnoreReasonEmptyOrUnsupported,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isBotMessage := func(id types.MessageID) bool {
+				return id != "" && id == tt.botMessageID
+			}
+			_, ok, reason, err := ExtractPrivateInputWithReason(ctx, tt.evt, allowed, nil, []types.JID{allowedJID}, isBotMessage)
+			if err != nil {
+				t.Fatalf("ExtractPrivateInputWithReason() error = %v", err)
+			}
+			if ok {
+				t.Fatal("ExtractPrivateInputWithReason() ok = true, want false")
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
+			}
+		})
+	}
+}
+
 func TestExtractPrivateInputResolvesLID(t *testing.T) {
 	ctx := context.Background()
 	text := "hello"
@@ -280,7 +381,7 @@ func TestExtractPrivateInputLIDResolutionError(t *testing.T) {
 	wantErr := errors.New("missing mapping")
 	resolver := fakeLIDResolver{err: wantErr}
 
-	_, ok, err := ExtractPrivateInput(ctx, &events.Message{
+	_, ok, reason, err := ExtractPrivateInputWithReason(ctx, &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{Chat: lid},
 		},
@@ -291,6 +392,9 @@ func TestExtractPrivateInputLIDResolutionError(t *testing.T) {
 	}
 	if ok {
 		t.Fatal("ExtractPrivateInput() ok = true, want false")
+	}
+	if reason != IgnoreReasonLIDResolution {
+		t.Fatalf("reason = %q, want %q", reason, IgnoreReasonLIDResolution)
 	}
 }
 

@@ -21,6 +21,21 @@ type Input struct {
 	SessionID string
 }
 
+// IgnoreReason explains why a WhatsApp message was not accepted for the agent.
+type IgnoreReason string
+
+const (
+	IgnoreReasonNone               IgnoreReason = ""
+	IgnoreReasonNilMessage         IgnoreReason = "nil_message"
+	IgnoreReasonGroup              IgnoreReason = "group"
+	IgnoreReasonBotMessage         IgnoreReason = "bot_message"
+	IgnoreReasonOutgoingNonSelf    IgnoreReason = "outgoing_non_self"
+	IgnoreReasonLIDResolution      IgnoreReason = "lid_resolution_failed"
+	IgnoreReasonUnsupportedChat    IgnoreReason = "unsupported_chat"
+	IgnoreReasonNotAllowlisted     IgnoreReason = "not_allowlisted"
+	IgnoreReasonEmptyOrUnsupported IgnoreReason = "empty_or_unsupported"
+)
+
 // LIDResolver resolves WhatsApp LID JIDs to phone-number JIDs.
 type LIDResolver interface {
 	GetPNForLID(ctx context.Context, lid types.JID) (types.JID, error)
@@ -37,31 +52,43 @@ func ExtractPrivateText(ctx context.Context, evt *events.Message, allowed *Allow
 
 // ExtractPrivateInput returns accepted allowlisted private text or image input.
 func ExtractPrivateInput(ctx context.Context, evt *events.Message, allowed *AllowedPhones, resolver LIDResolver, selfJIDs []types.JID, isBotMessage IsBotMessage) (Input, bool, error) {
+	input, ok, _, err := ExtractPrivateInputWithReason(ctx, evt, allowed, resolver, selfJIDs, isBotMessage)
+	return input, ok, err
+}
+
+// ExtractPrivateInputWithReason returns accepted private input or the reason it was ignored.
+func ExtractPrivateInputWithReason(ctx context.Context, evt *events.Message, allowed *AllowedPhones, resolver LIDResolver, selfJIDs []types.JID, isBotMessage IsBotMessage) (Input, bool, IgnoreReason, error) {
 	if evt == nil || evt.Message == nil {
-		return Input{}, false, nil
+		return Input{}, false, IgnoreReasonNilMessage, nil
 	}
 	if evt.Info.IsGroup {
-		return Input{}, false, nil
+		return Input{}, false, IgnoreReasonGroup, nil
 	}
 	if isBotMessage != nil && isBotMessage(evt.Info.ID) {
-		return Input{}, false, nil
+		return Input{}, false, IgnoreReasonBotMessage, nil
 	}
 	if evt.Info.IsFromMe && !isSelfChat(evt.Info.Chat, selfJIDs) {
-		return Input{}, false, nil
+		return Input{}, false, IgnoreReasonOutgoingNonSelf, nil
 	}
 
-	phone, ok, err := allowedPrivatePhone(ctx, evt.Info.Chat, allowed, resolver)
-	if err != nil || !ok {
-		return Input{}, false, err
+	phone, err := phoneForChat(ctx, evt.Info.Chat, resolver)
+	if err != nil {
+		return Input{}, false, IgnoreReasonLIDResolution, err
+	}
+	if phone == "" {
+		return Input{}, false, IgnoreReasonUnsupportedChat, nil
+	}
+	if !allowed.Contains(phone) {
+		return Input{}, false, IgnoreReasonNotAllowlisted, nil
 	}
 
 	input, ok := extractMessageInput(evt.Message)
 	if !ok {
-		return Input{}, false, nil
+		return Input{}, false, IgnoreReasonEmptyOrUnsupported, nil
 	}
 	input.Phone = phone
 	input.SessionID = sessionIDForPhone(phone)
-	return input, true, nil
+	return input, true, IgnoreReasonNone, nil
 }
 
 func extractMessageInput(message *waE2E.Message) (Input, bool) {
@@ -89,17 +116,6 @@ func extractMessageInput(message *waE2E.Message) (Input, bool) {
 	return Input{Text: text}, true
 }
 
-func allowedPrivatePhone(ctx context.Context, chat types.JID, allowed *AllowedPhones, resolver LIDResolver) (string, bool, error) {
-	phone, err := phoneForChat(ctx, chat, resolver)
-	if err != nil || phone == "" {
-		return "", false, err
-	}
-	if !allowed.Contains(phone) {
-		return "", false, nil
-	}
-	return phone, true, nil
-}
-
 func phoneForChat(ctx context.Context, chat types.JID, resolver LIDResolver) (string, error) {
 	chat = chat.ToNonAD()
 	switch chat.Server {
@@ -107,11 +123,11 @@ func phoneForChat(ctx context.Context, chat types.JID, resolver LIDResolver) (st
 		return normalizePhone(chat.User), nil
 	case types.HiddenUserServer:
 		if resolver == nil {
-			return "", fmt.Errorf("cannot resolve LID chat %s without resolver", chat.String())
+			return "", fmt.Errorf("cannot resolve LID chat without resolver")
 		}
 		pn, err := resolver.GetPNForLID(ctx, chat)
 		if err != nil {
-			return "", fmt.Errorf("resolve LID %s to phone number: %w", chat.String(), err)
+			return "", fmt.Errorf("resolve LID to phone number: %w", err)
 		}
 		return normalizePhone(pn.User), nil
 	default:

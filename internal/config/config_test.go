@@ -13,6 +13,10 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_APP_DB", "")
 	t.Setenv("KITCHENOS_MCP_CONFIG", "")
 	t.Setenv("KITCHENOS_ALLOWED_PHONES_FILE", "")
+	t.Setenv("KITCHENOS_LOG_LEVEL", "")
+	t.Setenv("KITCHENOS_LOG_FORMAT", "")
+	t.Setenv("KITCHENOS_LOG_IDENTIFIERS", "")
+	t.Setenv("KITCHENOS_LOG_REDACTION_KEY", "")
 
 	cfg := loadFromEnv()
 
@@ -34,6 +38,18 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AllowedPhonesFile != DefaultAllowedPhonesFile {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, DefaultAllowedPhonesFile)
 	}
+	if cfg.LogLevel != DefaultLogLevel {
+		t.Fatalf("LogLevel = %q, want %q", cfg.LogLevel, DefaultLogLevel)
+	}
+	if cfg.LogFormat != DefaultLogFormat {
+		t.Fatalf("LogFormat = %q, want %q", cfg.LogFormat, DefaultLogFormat)
+	}
+	if cfg.LogIdentifiers != DefaultLogIdentifiers {
+		t.Fatalf("LogIdentifiers = %q, want %q", cfg.LogIdentifiers, DefaultLogIdentifiers)
+	}
+	if cfg.LogRedactionKey != "" {
+		t.Fatalf("LogRedactionKey = %q, want empty", cfg.LogRedactionKey)
+	}
 }
 
 func TestLoadFiles(t *testing.T) {
@@ -43,9 +59,13 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_APP_DB")
 	unsetEnv(t, "KITCHENOS_MCP_CONFIG")
 	unsetEnv(t, "KITCHENOS_ALLOWED_PHONES_FILE")
+	unsetEnv(t, "KITCHENOS_LOG_LEVEL")
+	unsetEnv(t, "KITCHENOS_LOG_FORMAT")
+	unsetEnv(t, "KITCHENOS_LOG_IDENTIFIERS")
+	unsetEnv(t, "KITCHENOS_LOG_REDACTION_KEY")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\n")
+	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -69,6 +89,18 @@ func TestLoadFiles(t *testing.T) {
 	}
 	if cfg.AllowedPhonesFile != "file-phones.txt" {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, "file-phones.txt")
+	}
+	if cfg.LogLevel != "debug" {
+		t.Fatalf("LogLevel = %q, want debug", cfg.LogLevel)
+	}
+	if cfg.LogFormat != "json" {
+		t.Fatalf("LogFormat = %q, want json", cfg.LogFormat)
+	}
+	if cfg.LogIdentifiers != "raw" {
+		t.Fatalf("LogIdentifiers = %q, want raw", cfg.LogIdentifiers)
+	}
+	if cfg.LogRedactionKey != "file-redaction-key" {
+		t.Fatalf("LogRedactionKey = %q, want file-redaction-key", cfg.LogRedactionKey)
 	}
 }
 
@@ -168,6 +200,45 @@ func TestValidate(t *testing.T) {
 				WhatsAppDB:   DefaultWhatsAppDB,
 				AppDB:        DefaultAppDB,
 				MCPConfig:    DefaultMCPConfig,
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid log level",
+			cfg: Config{
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
+				LogLevel:          "trace",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid log format",
+			cfg: Config{
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
+				LogFormat:         "console",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid log identifiers",
+			cfg: Config{
+				GeminiAPIKey:      "test-key",
+				Model:             DefaultModel,
+				WhatsAppDB:        DefaultWhatsAppDB,
+				AppDB:             DefaultAppDB,
+				MCPConfig:         DefaultMCPConfig,
+				AllowedPhonesFile: DefaultAllowedPhonesFile,
+				LogIdentifiers:    "partial",
 			},
 			wantErr: true,
 		},

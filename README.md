@@ -20,6 +20,10 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `KITCHENOS_APP_DB`: optional KitchenOS profile and chat memory SQLite path, defaults to `data/kitchenos.db`.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
 - `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
+- `KITCHENOS_LOG_LEVEL`: optional log level, one of `debug`, `info`, `warn`, or `error`; defaults to `info`.
+- `KITCHENOS_LOG_FORMAT`: optional log format, either `text` or `json`; defaults to `text`.
+- `KITCHENOS_LOG_IDENTIFIERS`: optional identifier logging mode, either `redacted` or `raw`; defaults to `redacted`.
+- `KITCHENOS_LOG_REDACTION_KEY`: optional secret used to produce stable redacted identifiers across restarts; defaults to a random per-process key.
 
 The app loads these values from `.env` first. Already-exported environment variables take precedence.
 

@@ -3,10 +3,11 @@ package mcpclient
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sort"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -30,12 +31,12 @@ type Registry struct {
 }
 
 // NewRegistry connects to configured MCP servers and exposes their tools.
-func NewRegistry(ctx context.Context, cfg Config, logger *log.Logger) *Registry {
+func NewRegistry(ctx context.Context, cfg Config, logger *slog.Logger) *Registry {
 	return NewRegistryWithConnector(ctx, cfg, logger, ConnectCommand)
 }
 
 // NewRegistryWithConnector creates a registry using connector. It is exported for tests.
-func NewRegistryWithConnector(ctx context.Context, cfg Config, logger *log.Logger, connector Connector) *Registry {
+func NewRegistryWithConnector(ctx context.Context, cfg Config, logger *slog.Logger, connector Connector) *Registry {
 	registry := &Registry{}
 	if connector == nil {
 		return registry
@@ -50,15 +51,26 @@ func NewRegistryWithConnector(ctx context.Context, cfg Config, logger *log.Logge
 	usedNames := make(map[string]struct{})
 	for _, serverName := range serverNames {
 		serverCfg := cfg.Servers[serverName]
+		startedAt := time.Now()
 		session, err := connector(ctx, serverName, serverCfg)
 		if err != nil {
-			logf(logger, "mcp server %s connect failed: %v", serverName, err)
+			logWarn(logger, "mcp.server.connect_failed",
+				"server", serverName,
+				"command", serverCfg.Command,
+				"duration_ms", time.Since(startedAt).Milliseconds(),
+				"error", err,
+			)
 			continue
 		}
 
 		tools, err := session.ListTools(ctx, nil)
 		if err != nil {
-			logf(logger, "mcp server %s list tools failed: %v", serverName, err)
+			logWarn(logger, "mcp.server.list_tools_failed",
+				"server", serverName,
+				"command", serverCfg.Command,
+				"duration_ms", time.Since(startedAt).Milliseconds(),
+				"error", err,
+			)
 			_ = session.Close()
 			continue
 		}
@@ -73,14 +85,25 @@ func NewRegistryWithConnector(ctx context.Context, cfg Config, logger *log.Logge
 			discoveredTools++
 			exposedName := ExposedToolName(serverName, tool.Name)
 			if _, ok := usedNames[exposedName]; ok {
-				logf(logger, "mcp tool %s from server %s skipped because exposed name %s is already used", tool.Name, serverName, exposedName)
+				logWarn(logger, "mcp.tool.skipped",
+					"server", serverName,
+					"tool", tool.Name,
+					"exposed_tool", exposedName,
+					"reason", "duplicate_exposed_name",
+				)
 				continue
 			}
 			usedNames[exposedName] = struct{}{}
 			registry.tools = append(registry.tools, newToolAdapter(serverName, exposedName, tool, session))
 			exposedTools++
 		}
-		logf(logger, "mcp server %s connected with %d discovered tool(s), %d exposed tool(s)", serverName, discoveredTools, exposedTools)
+		logInfo(logger, "mcp.server.connected",
+			"server", serverName,
+			"command", serverCfg.Command,
+			"discovered_tools", discoveredTools,
+			"exposed_tools", exposedTools,
+			"duration_ms", time.Since(startedAt).Milliseconds(),
+		)
 	}
 
 	return registry
@@ -138,9 +161,16 @@ func (r *Registry) Close() error {
 	return closeErr
 }
 
-func logf(logger *log.Logger, format string, args ...any) {
+func logInfo(logger *slog.Logger, msg string, args ...any) {
 	if logger == nil {
 		return
 	}
-	logger.Printf(format, args...)
+	logger.Info(msg, args...)
+}
+
+func logWarn(logger *slog.Logger, msg string, args ...any) {
+	if logger == nil {
+		return
+	}
+	logger.Warn(msg, args...)
 }
