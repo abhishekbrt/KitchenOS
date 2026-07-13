@@ -20,6 +20,10 @@ type Update struct {
 	AddWhatICantEat            []string
 	RemoveWhatICantEat         []string
 	AddWhatIAteRecently        []string
+	AddMealRecords             []RecentMeal
+	AddWeightCheckIns          []WeightCheckIn
+	SetPendingPantry           *PendingPantryAdjustment
+	ClearPendingPantry         bool
 	RemoveWhatIAteRecently     []string
 	CookingTimePreference      string
 	CookingSkillLevel          string
@@ -50,12 +54,44 @@ func applyUpdate(profile *Profile, update Update, now time.Time) {
 	profile.FoodPreferences = removeFacts(profile.FoodPreferences, update.RemoveFoodPreferences)
 	profile.Goals = addFacts(profile.Goals, update.AddGoals)
 	profile.Goals = removeFacts(profile.Goals, update.RemoveGoals)
-	profile.WhatIHave = addIngredients(profile.WhatIHave, update.AddWhatIHave)
-	profile.WhatIHave = addIngredients(profile.WhatIHave, update.SetWhatIHave)
+	profile.WhatIHave = addIngredients(profile.WhatIHave, update.AddWhatIHave, now)
+	profile.WhatIHave = addIngredients(profile.WhatIHave, update.SetWhatIHave, now)
 	profile.WhatIHave = removeIngredients(profile.WhatIHave, update.RemoveWhatIHave)
 	profile.WhatICantEat = addFacts(profile.WhatICantEat, update.AddWhatICantEat)
 	profile.WhatICantEat = removeFacts(profile.WhatICantEat, update.RemoveWhatICantEat)
 	profile.WhatIAteRecently = addRecentMeals(profile.WhatIAteRecently, update.AddWhatIAteRecently, now)
+	for _, meal := range update.AddMealRecords {
+		if meal.At.IsZero() {
+			meal.At = now
+		}
+		profile.WhatIAteRecently = append(profile.WhatIAteRecently, meal)
+	}
+	for _, checkIn := range update.AddWeightCheckIns {
+		if checkIn.At.IsZero() {
+			checkIn.At = now
+		}
+		profile.WeightCheckIns = append(profile.WeightCheckIns, checkIn)
+	}
+	if update.SetPendingPantry != nil {
+		for i := range update.SetPendingPantry.Deductions {
+			for _, item := range profile.WhatIHave {
+				if strings.EqualFold(cleanFact(item.Name), cleanFact(update.SetPendingPantry.Deductions[i].Name)) {
+					update.SetPendingPantry.Deductions[i].ExpectedRevision = item.Revision
+					break
+				}
+			}
+		}
+		if update.SetPendingPantry.CreatedAt.IsZero() {
+			update.SetPendingPantry.CreatedAt = now
+		}
+		if update.SetPendingPantry.ExpiresAt.IsZero() {
+			update.SetPendingPantry.ExpiresAt = now.Add(24 * time.Hour)
+		}
+		profile.PendingPantry = update.SetPendingPantry
+	}
+	if update.ClearPendingPantry {
+		profile.PendingPantry = nil
+	}
 	profile.WhatIAteRecently = removeRecentMeals(profile.WhatIAteRecently, update.RemoveWhatIAteRecently)
 	if value := cleanFact(update.CookingTimePreference); value != "" {
 		profile.CookingTimePreference = value
@@ -65,51 +101,78 @@ func applyUpdate(profile *Profile, update Update, now time.Time) {
 	}
 	profile.KitchenEquipment = addFacts(profile.KitchenEquipment, update.AddKitchenEquipment)
 	profile.KitchenEquipment = removeFacts(profile.KitchenEquipment, update.RemoveKitchenEquipment)
-	applyHealthUpdate(profile, update)
+	applyHealthUpdate(profile, update, now)
 }
 
-func applyHealthUpdate(profile *Profile, update Update) {
+// ApplyUpdate applies deterministic profile changes. It is shared by the
+// encrypted memory store while the legacy profile store remains available for
+// one-time migration.
+func ApplyUpdate(profile *Profile, update Update, now time.Time) {
+	applyUpdate(profile, update, now)
+}
+
+// NormalizeProfile applies the canonical profile normalization rules.
+func NormalizeProfile(profile *Profile, sessionID string, now time.Time) {
+	normalizeProfile(profile, sessionID, now)
+}
+
+func applyHealthUpdate(profile *Profile, update Update, now time.Time) {
 	if update.GrantHealthProfileConsent {
 		profile.HealthProfileConsent = true
+		profile.HealthConsentGrantedAt = now
+		profile.HealthConsentExpiresAt = now.Add(365 * 24 * time.Hour)
 	}
 	if update.ClearHealthProfile {
 		clearHealthProfile(profile)
+		profile.WeightCheckIns = nil
 	}
 	if profile.HealthProfileConsent {
 		if update.ClearHealthHeight {
 			profile.HealthHeight = ""
+			profile.HealthHeightConfirmedAt = time.Time{}
 		}
 		if update.ClearHealthWeight {
 			profile.HealthWeight = ""
+			profile.HealthWeightConfirmedAt = time.Time{}
 		}
 		if update.ClearHealthAge {
 			profile.HealthAge = ""
+			profile.HealthAgeConfirmedAt = time.Time{}
 		}
 		if update.ClearHealthGender {
 			profile.HealthGender = ""
+			profile.HealthGenderConfirmedAt = time.Time{}
 		}
 		if update.ClearHealthActivityLevel {
 			profile.HealthActivityLevel = ""
+			profile.HealthActivityConfirmedAt = time.Time{}
 		}
 		if value := cleanFact(update.HealthHeight); value != "" {
 			profile.HealthHeight = value
+			profile.HealthHeightConfirmedAt = now
 		}
 		if value := cleanFact(update.HealthWeight); value != "" {
 			profile.HealthWeight = value
+			profile.HealthWeightConfirmedAt = now
 		}
 		if value := cleanFact(update.HealthAge); value != "" {
 			profile.HealthAge = value
+			profile.HealthAgeConfirmedAt = now
 		}
 		if value := cleanFact(update.HealthGender); value != "" {
 			profile.HealthGender = value
+			profile.HealthGenderConfirmedAt = now
 		}
 		if value := cleanFact(update.HealthActivityLevel); value != "" {
 			profile.HealthActivityLevel = value
+			profile.HealthActivityConfirmedAt = now
 		}
 	}
 	if update.RevokeHealthProfileConsent {
 		clearHealthProfile(profile)
+		profile.WeightCheckIns = nil
 		profile.HealthProfileConsent = false
+		clearHealthConsent(profile)
 	}
 }
 
@@ -119,9 +182,21 @@ func addFacts(existing, additions []string) []string {
 	return next
 }
 
-func addIngredients(existing, additions IngredientList) IngredientList {
+func addIngredients(existing, additions IngredientList, now time.Time) IngredientList {
 	next := append(IngredientList(nil), existing...)
-	next = append(next, additions...)
+	for _, addition := range additions {
+		if addition.ConfirmedAt.IsZero() {
+			addition.ConfirmedAt = now
+		}
+		addition.Revision = 1
+		for _, current := range existing {
+			if strings.EqualFold(cleanFact(current.Name), cleanFact(addition.Name)) {
+				addition.Revision = current.Revision + 1
+				break
+			}
+		}
+		next = append(next, addition)
+	}
 	return next
 }
 

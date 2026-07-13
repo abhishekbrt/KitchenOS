@@ -48,9 +48,33 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 	if runID == "" {
 		runID = NewRunID()
 	}
+	req.RunID = runID
 	agentName := req.AgentName
 	if agentName == "" {
 		agentName = r.spec.Name
+	}
+	transactions := make([]RunTransaction, 0, len(r.spec.Transactions))
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		for _, transaction := range transactions {
+			transaction.Rollback(ctx, req)
+		}
+	}()
+	for _, transaction := range r.spec.Transactions {
+		if transaction == nil {
+			continue
+		}
+		start, err := transaction.Begin(ctx, req)
+		if err != nil {
+			return RunResponse{RunID: runID, Output: Message{Role: RoleAssistant, Content: r.spec.Fallback}, FinishReason: FinishReasonError}, fmt.Errorf("begin run transaction: %w", err)
+		}
+		if start.Completed {
+			return RunResponse{RunID: runID, Output: start.Output, FinishReason: FinishReasonStop}, nil
+		}
+		transactions = append(transactions, transaction)
 	}
 
 	runStartedAt := time.Now()
@@ -288,7 +312,7 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 				toolAttrs := eventAttrs("turn", turnNumber)
 				emit(RunEvent{Type: EventToolStarted, Message: "tool execution started", Metadata: toolMetadata, Attrs: toolAttrs})
 				toolStartedAt := time.Now()
-				result, err := executeToolCall(ctx, tools, runID, req.SessionID, call)
+				result, err := executeToolCall(ctx, tools, runID, req.SessionID, req.InputID, input, call)
 				if err != nil {
 					emit(RunEvent{
 						Type:     EventToolFinished,
@@ -357,6 +381,27 @@ func (r *OneStepRunner) Run(ctx context.Context, req RunRequest) (RunResponse, e
 		if finishReason == "" {
 			finishReason = FinishReasonStop
 		}
+		for _, transaction := range transactions {
+			if err := transaction.Commit(ctx, req, output); err != nil {
+				emit(RunEvent{
+					Type:     EventRunFailed,
+					Message:  "run transaction commit failed",
+					Error:    err.Error(),
+					Duration: time.Since(runStartedAt),
+					Metadata: req.Metadata,
+					Attrs:    runSummaryAttrs(FinishReasonError, len(r.spec.Fallback), "transaction_commit"),
+				})
+				return RunResponse{
+					RunID:        runID,
+					Output:       Message{Role: RoleAssistant, Content: r.spec.Fallback},
+					ToolCalls:    toolCalls,
+					Usage:        usage,
+					FinishReason: FinishReasonError,
+					Events:       events,
+				}, err
+			}
+		}
+		committed = true
 		if err := r.saveHistory(ctx, req.SessionID, history, input, output); err != nil {
 			emit(RunEvent{
 				Type:     EventRunFailed,
@@ -528,12 +573,12 @@ func metadataWithTool(metadata map[string]string, call ToolCall) map[string]stri
 	return next
 }
 
-func executeToolCall(ctx context.Context, tools map[string]Tool, runID, sessionID string, call ToolCall) (ToolResult, error) {
+func executeToolCall(ctx context.Context, tools map[string]Tool, runID, sessionID, inputID string, input []Message, call ToolCall) (ToolResult, error) {
 	tool, ok := tools[call.Name]
 	if !ok {
 		return ToolResult{}, fmt.Errorf("unknown tool %q", call.Name)
 	}
-	result, err := tool.Execute(ctx, ToolRequest{RunID: runID, SessionID: sessionID, Call: call})
+	result, err := tool.Execute(ctx, ToolRequest{RunID: runID, SessionID: sessionID, InputID: inputID, Input: cloneMessages(input), Call: call})
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("execute tool %q: %w", call.Name, err)
 	}

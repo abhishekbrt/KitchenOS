@@ -71,9 +71,25 @@ type Attachment struct {
 type RunRequest struct {
 	RunID     string
 	SessionID string
+	// InputID is the transport message identifier used for idempotent work.
+	InputID   string
 	AgentName string
 	Input     []Message
 	Metadata  map[string]string
+}
+
+// RunTransactionStart describes previously completed work for an input.
+type RunTransactionStart struct {
+	Completed bool
+	Output    Message
+}
+
+// RunTransaction stages durable side effects for one agent run.
+// Begin returns completed work when an input should not invoke the model again.
+type RunTransaction interface {
+	Begin(ctx context.Context, req RunRequest) (RunTransactionStart, error)
+	Commit(ctx context.Context, req RunRequest, output Message) error
+	Rollback(ctx context.Context, req RunRequest)
 }
 
 // RunResponse is the transport-neutral output from an agent runner.
@@ -142,6 +158,7 @@ type AgentSpec struct {
 	Events       EventSink
 	MaxTurns     int
 	Fallback     string
+	Transactions []RunTransaction
 }
 
 // ContextProvider adds app-owned context to a model request.
@@ -168,6 +185,8 @@ type ToolCall struct {
 type ToolRequest struct {
 	RunID     string
 	SessionID string
+	InputID   string
+	Input     []Message
 	Call      ToolCall
 }
 

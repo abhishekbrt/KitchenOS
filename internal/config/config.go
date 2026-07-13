@@ -29,16 +29,17 @@ const (
 
 // Config contains runtime settings for the KitchenOS bot.
 type Config struct {
-	GeminiAPIKey      string
-	Model             string
-	WhatsAppDB        string
-	AppDB             string
-	MCPConfig         string
-	AllowedPhonesFile string
-	LogLevel          string
-	LogFormat         string
-	LogIdentifiers    string
-	LogRedactionKey   string
+	GeminiAPIKey        string
+	Model               string
+	WhatsAppDB          string
+	AppDB               string
+	MCPConfig           string
+	AllowedPhonesFile   string
+	LogLevel            string
+	LogFormat           string
+	LogIdentifiers      string
+	LogRedactionKey     string
+	MemoryEncryptionKey string
 }
 
 // Load reads configuration from .env and environment variables.
@@ -54,16 +55,17 @@ func LoadFiles(paths ...string) Config {
 
 func loadFromEnv() Config {
 	cfg := Config{
-		GeminiAPIKey:      os.Getenv("GEMINI_API_KEY"),
-		Model:             os.Getenv("KITCHENOS_MODEL"),
-		WhatsAppDB:        os.Getenv("KITCHENOS_WA_DB"),
-		AppDB:             os.Getenv("KITCHENOS_APP_DB"),
-		MCPConfig:         os.Getenv("KITCHENOS_MCP_CONFIG"),
-		AllowedPhonesFile: os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
-		LogLevel:          os.Getenv("KITCHENOS_LOG_LEVEL"),
-		LogFormat:         os.Getenv("KITCHENOS_LOG_FORMAT"),
-		LogIdentifiers:    os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
-		LogRedactionKey:   os.Getenv("KITCHENOS_LOG_REDACTION_KEY"),
+		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
+		Model:               os.Getenv("KITCHENOS_MODEL"),
+		WhatsAppDB:          os.Getenv("KITCHENOS_WA_DB"),
+		AppDB:               os.Getenv("KITCHENOS_APP_DB"),
+		MCPConfig:           os.Getenv("KITCHENOS_MCP_CONFIG"),
+		AllowedPhonesFile:   os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
+		LogLevel:            os.Getenv("KITCHENOS_LOG_LEVEL"),
+		LogFormat:           os.Getenv("KITCHENOS_LOG_FORMAT"),
+		LogIdentifiers:      os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
+		LogRedactionKey:     os.Getenv("KITCHENOS_LOG_REDACTION_KEY"),
+		MemoryEncryptionKey: os.Getenv("KITCHENOS_MEMORY_ENCRYPTION_KEY"),
 	}
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
@@ -105,6 +107,9 @@ func (c Config) Validate() error {
 	}
 	if c.AppDB == "" {
 		return errors.New("KITCHENOS_APP_DB must not be empty")
+	}
+	if c.MemoryEncryptionKey == "" {
+		return errors.New("KITCHENOS_MEMORY_ENCRYPTION_KEY is required")
 	}
 	if c.MCPConfig == "" {
 		return errors.New("KITCHENOS_MCP_CONFIG must not be empty")

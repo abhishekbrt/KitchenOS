@@ -17,6 +17,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_LOG_FORMAT", "")
 	t.Setenv("KITCHENOS_LOG_IDENTIFIERS", "")
 	t.Setenv("KITCHENOS_LOG_REDACTION_KEY", "")
+	t.Setenv("KITCHENOS_MEMORY_ENCRYPTION_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 
 	cfg := loadFromEnv()
 
@@ -50,6 +51,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LogRedactionKey != "" {
 		t.Fatalf("LogRedactionKey = %q, want empty", cfg.LogRedactionKey)
 	}
+	if cfg.MemoryEncryptionKey == "" {
+		t.Fatal("MemoryEncryptionKey is empty")
+	}
 }
 
 func TestLoadFiles(t *testing.T) {
@@ -63,9 +67,10 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_LOG_FORMAT")
 	unsetEnv(t, "KITCHENOS_LOG_IDENTIFIERS")
 	unsetEnv(t, "KITCHENOS_LOG_REDACTION_KEY")
+	unsetEnv(t, "KITCHENOS_MEMORY_ENCRYPTION_KEY")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\n")
+	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\nKITCHENOS_MEMORY_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -102,6 +107,9 @@ func TestLoadFiles(t *testing.T) {
 	if cfg.LogRedactionKey != "file-redaction-key" {
 		t.Fatalf("LogRedactionKey = %q, want file-redaction-key", cfg.LogRedactionKey)
 	}
+	if cfg.MemoryEncryptionKey == "" {
+		t.Fatal("MemoryEncryptionKey is empty")
+	}
 }
 
 func unsetEnv(t *testing.T, key string) {
@@ -129,12 +137,13 @@ func TestValidate(t *testing.T) {
 		{
 			name: "valid",
 			cfg: Config{
-				GeminiAPIKey:      "test-key",
-				Model:             DefaultModel,
-				WhatsAppDB:        DefaultWhatsAppDB,
-				AppDB:             DefaultAppDB,
-				MCPConfig:         DefaultMCPConfig,
-				AllowedPhonesFile: DefaultAllowedPhonesFile,
+				GeminiAPIKey:        "test-key",
+				Model:               DefaultModel,
+				WhatsAppDB:          DefaultWhatsAppDB,
+				AppDB:               DefaultAppDB,
+				MCPConfig:           DefaultMCPConfig,
+				AllowedPhonesFile:   DefaultAllowedPhonesFile,
+				MemoryEncryptionKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 			},
 		},
 		{

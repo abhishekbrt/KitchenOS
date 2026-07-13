@@ -7,13 +7,14 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"kitchenos/internal/agent"
 	"kitchenos/internal/config"
 	"kitchenos/internal/llm/gemini"
 	"kitchenos/internal/logging"
 	"kitchenos/internal/mcpclient"
-	"kitchenos/internal/profile"
+	"kitchenos/internal/memory"
 	"kitchenos/internal/tools"
 	"kitchenos/internal/whatsapp"
 	"kitchenos/prompts"
@@ -64,18 +65,25 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		return fmt.Errorf("initialize gemini provider: %w", err)
 	}
 
-	profileStore, err := profile.NewSQLiteStore(cfg.AppDB)
+	memoryStore, err := memory.Open(cfg.AppDB, cfg.MemoryEncryptionKey)
 	if err != nil {
-		return fmt.Errorf("initialize profile store: %w", err)
+		return fmt.Errorf("initialize kitchen memory: %w", err)
 	}
 	defer func() {
-		if err := profileStore.Close(); err != nil {
-			logger.Warn("profile.store.close_failed", "error", err)
+		if err := memoryStore.Close(); err != nil {
+			logger.Warn("memory.store.close_failed", "error", err)
 		}
 	}()
+	if err := memoryStore.CleanupExpired(ctx); err != nil {
+		return fmt.Errorf("clean expired kitchen memory: %w", err)
+	}
+	go runMemoryCleanup(ctx, memoryStore, logger)
+	memoryTransaction := memory.NewTransaction(memoryStore)
+	healthChallenges := memory.NewHealthChallenges(memoryStore)
 	agentTools := []agent.Tool{
 		tools.NewCurrentTimeTool(),
-		profile.NewUpdateTool(profileStore),
+		memory.NewRetrievalTool(memoryStore),
+		memory.NewTool(memoryTransaction, healthChallenges),
 	}
 	mcpConfig, ok, err := mcpclient.LoadConfig(cfg.MCPConfig)
 	if err != nil {
@@ -95,9 +103,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		logger.Info("mcp.config.disabled", "path", cfg.MCPConfig, "reason", "not_found")
 	}
 
-	sqliteSessions := profile.NewSQLiteSessionStore(profileStore, agent.DefaultMaxSessionMessages)
-	sessions := profile.NewCachedSessionStore(sqliteSessions, agent.DefaultMaxSessionMessages, profile.DefaultActiveSessionTimeout)
-	sessions.StartCleanup(ctx, profile.DefaultSessionCleanupInterval)
+	sessions := agent.NewExpiringSessionStore(agent.DefaultMaxSessionMessages, 15*time.Minute)
 
 	runner, err := agent.NewOneStepRunner(agent.AgentSpec{
 		Name:         agent.DefaultAgentName,
@@ -107,11 +113,12 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		Tools:        agentTools,
 		Context: []agent.ContextProvider{
 			tools.NewCurrentTimeContextProvider(),
-			profile.NewContextProvider(profileStore),
+			memory.NewContextProvider(memoryStore),
 		},
-		Sessions: sessions,
-		Events:   agent.NewLogEventSink(logger),
-		MaxTurns: 2,
+		Sessions:     sessions,
+		Transactions: []agent.RunTransaction{memoryTransaction},
+		Events:       agent.NewLogEventSink(logger),
+		MaxTurns:     3,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize agent runner: %w", err)
@@ -127,7 +134,23 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		return fmt.Errorf("load allowed whatsapp phones: %w", err)
 	}
 
-	return whatsapp.Run(ctx, client, runner, allowedPhones, os.Stdout, logger)
+	coordinator := agent.NewSessionCoordinator()
+	return whatsapp.Run(ctx, client, agent.NewSerializedRunnerWithCoordinator(runner, coordinator), memory.NewCommandsWithExecutor(memoryStore, sessions, coordinator, healthChallenges), memoryTransaction, allowedPhones, os.Stdout, logger)
+}
+
+func runMemoryCleanup(ctx context.Context, store *memory.Store, logger *slog.Logger) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := store.CleanupExpired(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("memory.cleanup.failed", "error", err)
+			}
+		}
+	}
 }
 
 func appInstructions() string {

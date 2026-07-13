@@ -30,8 +30,18 @@ type Responder interface {
 	Run(ctx context.Context, req agent.RunRequest) (agent.RunResponse, error)
 }
 
+// CommandHandler handles deterministic user commands before agent execution.
+type CommandHandler interface {
+	Handle(ctx context.Context, sessionID, inputID, text string) (handled bool, reply string, err error)
+}
+
+// DeliveryTracker records successful delivery of a completed agent reply.
+type DeliveryTracker interface {
+	MarkDelivered(ctx context.Context, sessionID, inputID string) error
+}
+
 // Run connects the WhatsApp client and handles allowlisted private messages until ctx is canceled.
-func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, allowed *AllowedPhones, out io.Writer, logger *slog.Logger) error {
+func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, commands CommandHandler, deliveries DeliveryTracker, allowed *AllowedPhones, out io.Writer, logger *slog.Logger) error {
 	if client == nil {
 		return fmt.Errorf("whatsapp client is required")
 	}
@@ -74,7 +84,20 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, all
 			logger.Debug("whatsapp.message.ignored", attrs...)
 			return
 		}
-		go handleMessage(ctx, client, responder, logger, sentMessages, message, input)
+		if commands != nil {
+			handled, reply, err := commands.Handle(ctx, input.SessionID, string(message.Info.ID), input.Text)
+			if err != nil {
+				logger.Warn("whatsapp.command.failed", "message_id", string(message.Info.ID), "error", err)
+				return
+			}
+			if handled {
+				if reply != "" {
+					sendReply(ctx, client, logger, sentMessages, message.Info.Chat, agent.NewRunID(), reply)
+				}
+				return
+			}
+		}
+		go handleMessage(ctx, client, responder, deliveries, logger, sentMessages, message, input)
 	})
 
 	if err := client.Connect(); err != nil {
@@ -88,7 +111,7 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, all
 	return nil
 }
 
-func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, logger *slog.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
+func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, deliveries DeliveryTracker, logger *slog.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
 	startedAt := time.Now()
 	runID := agent.NewRunID()
 	acceptedAttrs := append(whatsappMessageAttrs(message),
@@ -156,6 +179,7 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 	resp, err := responder.Run(ctx, agent.RunRequest{
 		RunID:     runID,
 		SessionID: input.SessionID,
+		InputID:   string(message.Info.ID),
 		AgentName: agent.DefaultAgentName,
 		Input:     []agent.Message{agentMessage},
 		Metadata: map[string]string{
@@ -186,10 +210,44 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 		)
 		return
 	}
-	sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, reply)
+	sendErr, deliveryErr := sendReplyAndTrackDelivery(
+		ctx,
+		reply,
+		err,
+		func(reply string) error {
+			return sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, reply)
+		},
+		deliveries,
+		input.SessionID,
+		string(message.Info.ID),
+	)
+	if sendErr != nil {
+		return
+	}
+	if deliveryErr != nil {
+		logger.Warn("whatsapp.reply.delivery_receipt_failed",
+			"run_id", runID,
+			"chat_jid", message.Info.Chat.String(),
+			"message_id", string(message.Info.ID),
+			"error", deliveryErr,
+		)
+	}
 }
 
-func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logger, sentMessages *sentMessageCache, chat types.JID, runID, reply string) {
+func sendReplyAndTrackDelivery(ctx context.Context, reply string, runErr error, send func(string) error, deliveries DeliveryTracker, sessionID, inputID string) (sendErr, deliveryErr error) {
+	if reply == "" || send == nil {
+		return nil, nil
+	}
+	if err := send(reply); err != nil {
+		return err, nil
+	}
+	if runErr != nil || deliveries == nil {
+		return nil, nil
+	}
+	return nil, deliveries.MarkDelivered(ctx, sessionID, inputID)
+}
+
+func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logger, sentMessages *sentMessageCache, chat types.JID, runID, reply string) error {
 	startedAt := time.Now()
 	msgID := client.GenerateMessageID()
 	sentMessages.Add(msgID)
@@ -205,7 +263,7 @@ func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logge
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
 		)
-		return
+		return err
 	}
 	logger.Info("whatsapp.reply.sent",
 		"run_id", runID,
@@ -214,6 +272,7 @@ func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logge
 		"reply_chars", len(reply),
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 	)
+	return nil
 }
 
 func imageMIMEType(image *waE2E.ImageMessage) string {

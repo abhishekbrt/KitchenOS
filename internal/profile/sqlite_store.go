@@ -13,12 +13,14 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"kitchenos/internal/sqlitemigrate"
 )
 
 const sqliteTimeFormat = time.RFC3339Nano
 
-//go:embed migrations/001_sqlite_init.sql
-var sqliteInitMigration string
+//go:embed migrations/001_initial_schema.sql
+var initialSchemaMigration string
 
 // SQLiteStore stores food profiles in the KitchenOS application database.
 type SQLiteStore struct {
@@ -168,16 +170,11 @@ func (s *SQLiteStore) Update(ctx context.Context, sessionID string, update func(
 }
 
 func (s *SQLiteStore) migrate(ctx context.Context) error {
-	for _, statement := range strings.Split(sqliteInitMigration, ";") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" {
-			continue
-		}
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("migrate profile database: %w", err)
-		}
-	}
-	return nil
+	return sqlitemigrate.Apply(ctx, s.db, "profile", []sqlitemigrate.Migration{{
+		Version: 1,
+		Name:    "initial profile schema",
+		SQL:     initialSchemaMigration,
+	}})
 }
 
 func (s *SQLiteStore) loadUnlocked(ctx context.Context, tx *sql.Tx, sessionID string) (Profile, bool, error) {
@@ -277,7 +274,7 @@ func (s *SQLiteStore) loadMemories(ctx context.Context, tx *sql.Tx, userID int64
 
 func (s *SQLiteStore) loadIngredients(ctx context.Context, tx *sql.Tx, userID int64, profile *Profile) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT name, quantity_text
+		SELECT name, quantity_text, updated_at
 		FROM ingredients
 		WHERE user_id = ?
 		ORDER BY name
@@ -288,12 +285,16 @@ func (s *SQLiteStore) loadIngredients(ctx context.Context, tx *sql.Tx, userID in
 	defer rows.Close()
 
 	for rows.Next() {
-		var name string
+		var name, confirmedRaw string
 		var quantity sql.NullString
-		if err := rows.Scan(&name, &quantity); err != nil {
+		if err := rows.Scan(&name, &quantity, &confirmedRaw); err != nil {
 			return fmt.Errorf("scan ingredient: %w", err)
 		}
-		ingredient := Ingredient{Name: name}
+		confirmedAt, err := parseSQLiteTime(confirmedRaw)
+		if err != nil {
+			return fmt.Errorf("parse ingredient updated_at: %w", err)
+		}
+		ingredient := Ingredient{Name: name, ConfirmedAt: confirmedAt}
 		if quantity.Valid {
 			ingredient.Quantity = quantity.String
 		}

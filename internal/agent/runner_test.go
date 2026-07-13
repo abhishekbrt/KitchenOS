@@ -69,6 +69,48 @@ func (f *fakeEventSink) Emit(_ context.Context, event RunEvent) {
 	f.events = append(f.events, event)
 }
 
+type fakeRunTransaction struct {
+	start     RunTransactionStart
+	beginErr  error
+	commitErr error
+	calls     []string
+	order     *[]string
+}
+
+func (f *fakeRunTransaction) Begin(_ context.Context, _ RunRequest) (RunTransactionStart, error) {
+	f.calls = append(f.calls, "begin")
+	return f.start, f.beginErr
+}
+
+func (f *fakeRunTransaction) Commit(_ context.Context, _ RunRequest, _ Message) error {
+	f.calls = append(f.calls, "commit")
+	if f.order != nil {
+		*f.order = append(*f.order, "commit")
+	}
+	return f.commitErr
+}
+
+func (f *fakeRunTransaction) Rollback(_ context.Context, _ RunRequest) {
+	f.calls = append(f.calls, "rollback")
+}
+
+type orderedSessionStore struct {
+	messages []Message
+	order    *[]string
+}
+
+func (s *orderedSessionStore) Load(_ context.Context, _ string) ([]Message, error) {
+	return cloneMessages(s.messages), nil
+}
+
+func (s *orderedSessionStore) Save(_ context.Context, _ string, messages []Message) error {
+	if s.order != nil {
+		*s.order = append(*s.order, "save")
+	}
+	s.messages = cloneMessages(messages)
+	return nil
+}
+
 func TestOneStepRunnerRun(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -486,6 +528,195 @@ func TestOneStepRunnerExecutesToolCalls(t *testing.T) {
 		{Role: RoleUser, Content: "what time is it?"},
 		{Role: RoleAssistant, Content: "It is 10:00."},
 	})
+}
+
+func TestOneStepRunnerSupportsRetrieveUpdateAndReplyInThreeTurns(t *testing.T) {
+	model := &fakeModel{resps: []ModelResponse{
+		{ToolCalls: []ToolCall{{ID: "call-1", Name: "get_kitchen_memory"}}},
+		{ToolCalls: []ToolCall{{ID: "call-2", Name: "propose_kitchen_memory"}}},
+		{Message: Message{Role: RoleAssistant, Content: "Try tomato dal."}},
+	}}
+	retrieval := &fakeTool{spec: ToolSpec{Name: "get_kitchen_memory"}, result: ToolResult{Content: "Pantry: tomato"}}
+	update := &fakeTool{spec: ToolSpec{Name: "propose_kitchen_memory"}, result: ToolResult{Content: "Update staged"}}
+	runner, err := NewOneStepRunner(AgentSpec{Model: model, Tools: []Tool{retrieval, update}, MaxTurns: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := []Message{{Role: RoleUser, Content: "I have tomato, what should I cook?"}}
+	response, err := runner.Run(context.Background(), RunRequest{RunID: "run-1", SessionID: "user-1", InputID: "message-1", Input: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Output.Content != "Try tomato dal." || len(model.reqs) != 3 {
+		t.Fatalf("response=%#v model calls=%d", response, len(model.reqs))
+	}
+	for name, request := range map[string]ToolRequest{"retrieval": retrieval.req, "update": update.req} {
+		if request.InputID != "message-1" || len(request.Input) != 1 || request.Input[0].Content != input[0].Content {
+			t.Fatalf("%s tool request = %#v", name, request)
+		}
+	}
+}
+
+func TestOneStepRunnerCommitFailureReturnsFallbackWithoutSavingHistory(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{Message: Message{Role: RoleAssistant, Content: "I saved your preference."}}}
+	transaction := &fakeRunTransaction{commitErr: errors.New("database unavailable")}
+	sessions := &orderedSessionStore{}
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:        model,
+		Sessions:     sessions,
+		Transactions: []RunTransaction{transaction},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, err := runner.Run(context.Background(), RunRequest{
+		RunID:     "run-1",
+		SessionID: "user-1",
+		InputID:   "message-1",
+		Input:     []Message{{Role: RoleUser, Content: "Remember that I like spicy food."}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want transaction commit error")
+	}
+	if response.Output.Content != DefaultFallbackReply {
+		t.Fatalf("Run() output = %q, want safe fallback", response.Output.Content)
+	}
+	if len(sessions.messages) != 0 {
+		t.Fatalf("session history = %#v, want unchanged", sessions.messages)
+	}
+	if want := []string{"begin", "commit", "rollback"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
+}
+
+func TestOneStepRunnerCommitsBeforeSavingHistory(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{Message: Message{Role: RoleAssistant, Content: "Saved."}}}
+	var order []string
+	transaction := &fakeRunTransaction{order: &order}
+	sessions := &orderedSessionStore{order: &order}
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:        model,
+		Sessions:     sessions,
+		Transactions: []RunTransaction{transaction},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = runner.Run(context.Background(), RunRequest{
+		RunID:     "run-1",
+		SessionID: "user-1",
+		InputID:   "message-1",
+		Input:     []Message{{Role: RoleUser, Content: "Remember this."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"commit", "save"}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("operation order = %#v, want %#v", order, want)
+	}
+	if want := []string{"begin", "commit"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
+}
+
+func TestOneStepRunnerTransactionBeginFailurePreventsModelExecution(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{Message: Message{Role: RoleAssistant, Content: "unexpected"}}}
+	transaction := &fakeRunTransaction{beginErr: errors.New("receipt lookup failed")}
+	runner, err := NewOneStepRunner(AgentSpec{Model: model, Transactions: []RunTransaction{transaction}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, err := runner.Run(context.Background(), RunRequest{
+		RunID: "run-1",
+		Input: []Message{{Role: RoleUser, Content: "question"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want transaction begin error")
+	}
+	if response.Output.Content != DefaultFallbackReply {
+		t.Fatalf("Run() output = %q, want fallback", response.Output.Content)
+	}
+	if len(model.reqs) != 0 {
+		t.Fatalf("model calls = %d, want 0", len(model.reqs))
+	}
+	if want := []string{"begin"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
+}
+
+func TestOneStepRunnerRollsBackTransactionAfterModelFailure(t *testing.T) {
+	model := &fakeModel{err: errors.New("provider unavailable")}
+	transaction := &fakeRunTransaction{}
+	runner, err := NewOneStepRunner(AgentSpec{Model: model, Transactions: []RunTransaction{transaction}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = runner.Run(context.Background(), RunRequest{
+		RunID: "run-1",
+		Input: []Message{{Role: RoleUser, Content: "question"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want model error")
+	}
+	if want := []string{"begin", "rollback"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
+}
+
+func TestOneStepRunnerRollsBackTransactionAfterToolFailure(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{ToolCalls: []ToolCall{{ID: "call-1", Name: "broken_tool"}}}}
+	tool := &fakeTool{spec: ToolSpec{Name: "broken_tool"}, err: errors.New("tool unavailable")}
+	transaction := &fakeRunTransaction{}
+	runner, err := NewOneStepRunner(AgentSpec{
+		Model:        model,
+		Tools:        []Tool{tool},
+		Transactions: []RunTransaction{transaction},
+		MaxTurns:     2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = runner.Run(context.Background(), RunRequest{
+		RunID: "run-1",
+		Input: []Message{{Role: RoleUser, Content: "question"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want tool error")
+	}
+	if want := []string{"begin", "rollback"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
+}
+
+func TestOneStepRunnerCompletedTransactionBypassesModel(t *testing.T) {
+	model := &fakeModel{resp: ModelResponse{Message: Message{Role: RoleAssistant, Content: "unexpected"}}}
+	transaction := &fakeRunTransaction{start: RunTransactionStart{
+		Completed: true,
+		Output:    Message{Role: RoleAssistant, Content: "replayed reply"},
+	}}
+	runner, err := NewOneStepRunner(AgentSpec{Model: model, Transactions: []RunTransaction{transaction}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, err := runner.Run(context.Background(), RunRequest{RunID: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Output.Content != "replayed reply" {
+		t.Fatalf("Run() output = %q, want replayed reply", response.Output.Content)
+	}
+	if len(model.reqs) != 0 {
+		t.Fatalf("model calls = %d, want 0", len(model.reqs))
+	}
+	if want := []string{"begin"}; !reflect.DeepEqual(transaction.calls, want) {
+		t.Fatalf("transaction calls = %#v, want %#v", transaction.calls, want)
+	}
 }
 
 func TestOneStepRunnerReturnsFallbackForUnknownTool(t *testing.T) {

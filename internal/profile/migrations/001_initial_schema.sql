@@ -1,6 +1,3 @@
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id_hash TEXT NOT NULL UNIQUE,
@@ -48,5 +45,3 @@ CREATE INDEX IF NOT EXISTS idx_user_memories_user_category ON user_memories(user
 CREATE INDEX IF NOT EXISTS idx_ingredients_user_name ON ingredients(user_id, name);
 CREATE INDEX IF NOT EXISTS idx_cooked_meals_user_cooked_at ON cooked_meals(user_id, cooked_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created_at ON chat_messages(user_id, created_at DESC);
-
-PRAGMA user_version = 1;

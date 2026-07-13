@@ -138,7 +138,7 @@ func assertIngredients(t *testing.T, got, want IngredientList) {
 		t.Fatalf("ingredients = %#v, want %#v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if got[i].Name != want[i].Name || got[i].Quantity != want[i].Quantity {
 			t.Fatalf("ingredients[%d] = %#v, want %#v", i, got[i], want[i])
 		}
 	}

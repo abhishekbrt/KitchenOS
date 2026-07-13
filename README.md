@@ -18,6 +18,7 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `KITCHENOS_MODEL`: optional Gemini model, defaults to `gemini-3.5-flash`.
 - `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
 - `KITCHENOS_APP_DB`: optional KitchenOS profile and chat memory SQLite path, defaults to `data/kitchenos.db`.
+- `KITCHENOS_MEMORY_ENCRYPTION_KEY`: required base64-encoded 32-byte key used to encrypt durable kitchen-memory records. Keep it safe: losing it makes existing memory unreadable.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
 - `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
 - `KITCHENOS_LOG_LEVEL`: optional log level, one of `debug`, `info`, `warn`, or `error`; defaults to `info`.
@@ -64,29 +65,37 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 - Accepts text and image messages from allowlisted private chats, with image analysis available when the configured model supports image input.
 - Ignores groups, unlisted private chats, outgoing messages to other private chats, empty messages, unsupported media, and bot-sent messages.
 - Responds in the linked account's own "Message yourself" chat when that phone number is allowlisted.
-- Keeps the latest 20 conversation messages in an active RAM cache with SQLite write-through.
-- Persists each user's food profile in the KitchenOS SQLite app database.
+- Keeps the latest 20 conversation messages only in active RAM; they expire after 15 minutes and are never written to the KitchenOS database.
+- Persists encrypted, typed kitchen memory in the KitchenOS SQLite app database.
 - Saves explicit v1 cooking facts: ingredients, likes/dislikes, goals, recent meals, and practical cooking constraints.
-- Saves basic health profile facts only after explicit opt-in, using the existing profile memory table.
+- Saves basic health profile facts only after explicit opt-in in encrypted memory records.
 - Does not store raw WhatsApp phone numbers in profile identity fields; user rows are keyed by a session hash.
 
-## Food Profile Memory
+## Kitchen Memory
 
-KitchenOS creates one local SQLite profile row per allowlisted private-chat user. User rows are based on a SHA-256 hash of the canonical WhatsApp phone session ID, so raw phone numbers are not stored as profile identifiers.
+KitchenOS creates one encrypted kitchen-memory space per allowlisted private chat. The database stores an HMAC-derived owner key, owner-bound HMAC item keys, encrypted event payloads, encrypted snapshots, and hashed inbound receipts; it does not store raw WhatsApp phone numbers or durable chat transcripts.
 
-The model receives a compact profile summary before each response. V1 stores only cooking-relevant facts: household/family size, dietary rules, food preferences, goals, restrictions, available ingredients, recent meals, cooking time preference, cooking skill level, and kitchen equipment.
+Completed replies are encrypted with their inbound receipt until WhatsApp delivery succeeds. A failed send is replayed on inbound redelivery without calling the model or applying memory twice; successful delivery removes the cached reply while retaining short-lived duplicate suppression.
+
+The model receives stable decision memory before each response: household/family size, dietary rules, food preferences, goals, restrictions, cooking time preference, cooking skill level, and kitchen equipment. It retrieves active pantry, recent-meal, or eligible health context through the read-only `get_kitchen_memory` tool only when the question needs those scopes. Health retrieval additionally requires an explicit personal-health purpose combined with a food-planning request.
 
 With explicit opt-in, the same profile can also remember basic health facts for food suggestions: height, weight, age, gender, and activity level. These are used only for general meal fit, practical portions, satiety, and goal alignment. KitchenOS does not store medical conditions, medications, lab values, or health records, and it should not provide diagnosis, treatment, or medical advice.
 
-When a user explicitly states available ingredients, dietary restrictions, food preferences, goals, recent meals, or corrections, the model can call the built-in `update_food_profile` tool to update the SQLite profile before recommending recipes.
+When a user explicitly states available ingredients, dietary restrictions, food preferences, goals, recent meals, or corrections, the model can stage itemized `propose_kitchen_memory` operations. Every operation needs its own exact supporting quote and is committed only after a successful final reply.
 
-When a user shares basic health facts without permission to remember them, KitchenOS can use those facts for the current reply but must ask before saving them. If the user grants permission, `update_food_profile` records `health_consent` plus the provided `health_*` memory categories in the existing `user_memories` table. Revoking health profile consent clears the saved health fields.
+When a user shares basic health facts without active permission, KitchenOS can use those facts for the current reply but cannot save them directly. It creates a five-minute RAM-only challenge; `/confirm-health <token>` atomically grants consent and saves the pending facts. Consent expires after one year, and revocation clears saved health fields and their encrypted events.
 
-Available ingredients are stored as structured pantry items with separate `name` and optional human-readable `quantity`, for example `{ "name": "tomato", "quantity": "1 kg" }`.
+Available ingredients are stored as individually timestamped pantry hints with separate names and optional human-readable quantities. Pantry hints become stale after 14 days and are physically deleted after 30 days. Estimated meal usage is persisted only as a pending proposal and never changes inventory before confirmation.
 
-When a user says they cooked or ate a meal, the model estimates tracked ingredient usage for the household size and updates remaining quantities. Basic Indian staples such as atta, rice, oil, salt, common spices, and basic masalas are assumed available unless the user explicitly tracks their quantities.
+Recent meals are retained for 90 days, capped at 500 records, and may include model-estimated servings, calories, and protein. KitchenOS derives approximate daily and weekly totals only from meals the user explicitly logs.
 
-Recent meals are timestamped and capped to the newest 20 entries per user.
+When a logged meal includes estimated ingredient usage, KitchenOS keeps one pending pantry adjustment for up to 24 hours. An exact `yes` applies compatible quantity deductions; `no` keeps the meal and cancels the pantry change.
+
+Consented weight check-ins are retained for up to one year for simple goal-progress trends. Basic health facts become stale after 90 days and are physically deleted after 180 days unless reconfirmed.
+
+Use `/memory` to inspect all retained durable memory, including stale status and deletion dates. Use `/forget health`, `/forget pantry <ingredient>`, `/forget preference <value>`, or `/forget goal <value>` for scoped removal, and `/delete-my-data` followed by its confirmation command to erase all durable memory.
+
+Recent meals are timestamped and capped to the newest 500 entries per user.
 
 ## Agent Foundation
 
@@ -97,6 +106,6 @@ The app uses a small internal agent runtime:
 - `Message`, `RunRequest`, `RunResponse`: transport-neutral request/response types.
 - `Tool`, `SessionStore`, `EventSink`: extension points for future tools, memory, and tracing.
 
-The current runner is `OneStepRunner`: it calls the model, executes requested tools, and returns the final assistant message. It includes recent bounded session history in the model context, backed by the KitchenOS SQLite app database.
+The current runner is `OneStepRunner`: it calls the model, executes requested tools, and returns the final assistant message. It includes recent bounded session history from the active RAM-only session store.
 
 The first built-in tool is `current_time`, which returns the server-local time as JSON with `time`, `timezone`, and `unix` fields.

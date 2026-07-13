@@ -26,8 +26,8 @@ func TestContextProviderCreatesProfileWithoutOnboardingGuidance(t *testing.T) {
 	if messages[1].Role != agent.RoleUser {
 		t.Fatalf("facts role = %q, want user", messages[1].Role)
 	}
-	if !strings.Contains(messages[0].Content, "Pantry accounting") {
-		t.Fatalf("guidance = %q, want pantry accounting guidance", messages[0].Content)
+	if !strings.Contains(messages[0].Content, "Pantry guidance") {
+		t.Fatalf("guidance = %q, want pantry guidance", messages[0].Content)
 	}
 	if strings.Contains(strings.ToLower(messages[0].Content), "onboarding") {
 		t.Fatalf("guidance = %q, want no onboarding guidance", messages[0].Content)
