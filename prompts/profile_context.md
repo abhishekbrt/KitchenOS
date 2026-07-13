@@ -1,4 +1,4 @@
-Saved food profile for this WhatsApp user. Use it when recommending recipes. Do not invent missing profile facts.
+Saved food profile for this KitchenOS user. Use it when recommending recipes. Do not invent missing profile facts.
 
 Health profile:
 - Health profile facts are saved only after explicit opt-in.

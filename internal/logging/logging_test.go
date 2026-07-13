@@ -106,6 +106,22 @@ func TestNewJSONFormat(t *testing.T) {
 	}
 }
 
+func TestTelegramIdentifiersAreRedacted(t *testing.T) {
+	for _, key := range []string{"user_id", "chat_id", "update_id", "message_id", "session_id"} {
+		t.Run(key, func(t *testing.T) {
+			var buf bytes.Buffer
+			logger, err := New(&buf, Config{RedactionKey: "test-redaction-key"})
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			logger.Info("telegram.test", key, "123456789")
+			if strings.Contains(buf.String(), "123456789") || !strings.Contains(buf.String(), "hmac-sha256:") {
+				t.Fatalf("identifier was not redacted: %q", buf.String())
+			}
+		})
+	}
+}
+
 func redactedToken(log, key string) string {
 	start := strings.Index(log, key)
 	if start < 0 {

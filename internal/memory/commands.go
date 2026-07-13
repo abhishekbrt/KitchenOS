@@ -19,7 +19,7 @@ type SessionExecutor interface {
 	Do(sessionID string, fn func())
 }
 
-// Commands implements deterministic WhatsApp memory controls.
+// Commands implements deterministic private-chat memory controls.
 type Commands struct {
 	store      *Store
 	sessions   SessionForgetter

@@ -7,12 +7,15 @@ import (
 )
 
 func TestLoadDefaults(t *testing.T) {
+	t.Setenv("KITCHENOS_TRANSPORT", "")
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	t.Setenv("KITCHENOS_MODEL", "")
 	t.Setenv("KITCHENOS_WA_DB", "")
 	t.Setenv("KITCHENOS_APP_DB", "")
 	t.Setenv("KITCHENOS_MCP_CONFIG", "")
 	t.Setenv("KITCHENOS_ALLOWED_PHONES_FILE", "")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	t.Setenv("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE", "")
 	t.Setenv("KITCHENOS_LOG_LEVEL", "")
 	t.Setenv("KITCHENOS_LOG_FORMAT", "")
 	t.Setenv("KITCHENOS_LOG_IDENTIFIERS", "")
@@ -20,6 +23,9 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_MEMORY_ENCRYPTION_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 
 	cfg := loadFromEnv()
+	if cfg.Transport != DefaultTransport {
+		t.Fatalf("Transport = %q, want %q", cfg.Transport, DefaultTransport)
+	}
 
 	if cfg.GeminiAPIKey != "test-key" {
 		t.Fatalf("GeminiAPIKey = %q, want %q", cfg.GeminiAPIKey, "test-key")
@@ -39,6 +45,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AllowedPhonesFile != DefaultAllowedPhonesFile {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, DefaultAllowedPhonesFile)
 	}
+	if cfg.AllowedTelegramUsersFile != DefaultAllowedTelegramUsersFile {
+		t.Fatalf("AllowedTelegramUsersFile = %q, want %q", cfg.AllowedTelegramUsersFile, DefaultAllowedTelegramUsersFile)
+	}
 	if cfg.LogLevel != DefaultLogLevel {
 		t.Fatalf("LogLevel = %q, want %q", cfg.LogLevel, DefaultLogLevel)
 	}
@@ -57,12 +66,15 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadFiles(t *testing.T) {
+	unsetEnv(t, "KITCHENOS_TRANSPORT")
 	unsetEnv(t, "GEMINI_API_KEY")
 	unsetEnv(t, "KITCHENOS_MODEL")
 	unsetEnv(t, "KITCHENOS_WA_DB")
 	unsetEnv(t, "KITCHENOS_APP_DB")
 	unsetEnv(t, "KITCHENOS_MCP_CONFIG")
 	unsetEnv(t, "KITCHENOS_ALLOWED_PHONES_FILE")
+	unsetEnv(t, "TELEGRAM_BOT_TOKEN")
+	unsetEnv(t, "KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE")
 	unsetEnv(t, "KITCHENOS_LOG_LEVEL")
 	unsetEnv(t, "KITCHENOS_LOG_FORMAT")
 	unsetEnv(t, "KITCHENOS_LOG_IDENTIFIERS")
@@ -70,12 +82,15 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_MEMORY_ENCRYPTION_KEY")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("GEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\nKITCHENOS_MEMORY_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n")
+	content := []byte("KITCHENOS_TRANSPORT=telegram\nGEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nTELEGRAM_BOT_TOKEN=file-token\nKITCHENOS_ALLOWED_TELEGRAM_USERS_FILE=file-telegram-users.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\nKITCHENOS_MEMORY_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
 
 	cfg := LoadFiles(envPath)
+	if cfg.Transport != TransportTelegram {
+		t.Fatalf("Transport = %q, want telegram", cfg.Transport)
+	}
 
 	if cfg.GeminiAPIKey != "file-key" {
 		t.Fatalf("GeminiAPIKey = %q, want %q", cfg.GeminiAPIKey, "file-key")
@@ -94,6 +109,9 @@ func TestLoadFiles(t *testing.T) {
 	}
 	if cfg.AllowedPhonesFile != "file-phones.txt" {
 		t.Fatalf("AllowedPhonesFile = %q, want %q", cfg.AllowedPhonesFile, "file-phones.txt")
+	}
+	if cfg.TelegramBotToken != "file-token" || cfg.AllowedTelegramUsersFile != "file-telegram-users.txt" {
+		t.Fatalf("telegram config = %q/%q", cfg.TelegramBotToken, cfg.AllowedTelegramUsersFile)
 	}
 	if cfg.LogLevel != "debug" {
 		t.Fatalf("LogLevel = %q, want debug", cfg.LogLevel)
@@ -256,6 +274,55 @@ func TestValidate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.cfg.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateTransportSpecificSettings(t *testing.T) {
+	shared := Config{
+		GeminiAPIKey:        "test-key",
+		Model:               DefaultModel,
+		AppDB:               DefaultAppDB,
+		MCPConfig:           DefaultMCPConfig,
+		MemoryEncryptionKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+	}
+
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr bool
+	}{
+		{name: "telegram without whatsapp settings", mutate: func(cfg *Config) {
+			cfg.Transport = TransportTelegram
+			cfg.TelegramBotToken = "token"
+			cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
+		}},
+		{name: "telegram missing token", mutate: func(cfg *Config) {
+			cfg.Transport = TransportTelegram
+			cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
+		}, wantErr: true},
+		{name: "telegram missing allowlist", mutate: func(cfg *Config) {
+			cfg.Transport = TransportTelegram
+			cfg.TelegramBotToken = "token"
+		}, wantErr: true},
+		{name: "whatsapp ignores telegram settings", mutate: func(cfg *Config) {
+			cfg.Transport = TransportWhatsApp
+			cfg.WhatsAppDB = DefaultWhatsAppDB
+			cfg.AllowedPhonesFile = DefaultAllowedPhonesFile
+		}},
+		{name: "invalid transport", mutate: func(cfg *Config) {
+			cfg.Transport = "signal"
+		}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := shared
+			tt.mutate(&cfg)
+			err := cfg.Validate()
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}

@@ -22,7 +22,7 @@ type Store interface {
 	Update(ctx context.Context, sessionID string, update func(*Profile) error) error
 }
 
-// Profile stores food facts for one WhatsApp user/session.
+// Profile stores food facts for one KitchenOS user/session.
 type Profile struct {
 	Version               int                      `json:"version"`
 	SessionIDHash         string                   `json:"session_id_hash"`

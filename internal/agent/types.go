@@ -12,7 +12,7 @@ const (
 	// DefaultMaxSessionMessages bounds in-memory conversation history.
 	DefaultMaxSessionMessages = 20
 	// DefaultSystemPrompt is a minimal fallback; the app loads its full prompt from package prompts.
-	DefaultSystemPrompt = "You are KitchenOS, a concise home-cooking assistant on WhatsApp."
+	DefaultSystemPrompt = "You are KitchenOS, a concise home-cooking assistant in a private chat."
 	// DefaultFallbackReply is sent when the model cannot produce a reply.
 	DefaultFallbackReply = "I could not think through that right now. Please try again in a moment."
 	// DefaultUnsupportedModalityReply is sent when the configured model cannot process an input modality.

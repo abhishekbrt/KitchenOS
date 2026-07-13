@@ -168,7 +168,7 @@ func redactIdentifier(value string, key []byte) string {
 
 func isSensitiveKey(key string) bool {
 	switch strings.ToLower(key) {
-	case "chat_jid", "message_id", "message_src", "phone", "session_id", "user_phone":
+	case "chat_id", "chat_jid", "message_id", "message_src", "phone", "session_id", "update_id", "user_id", "user_phone":
 		return true
 	default:
 		return false

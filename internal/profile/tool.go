@@ -29,7 +29,7 @@ func NewUpdateTool(store Store) *UpdateTool {
 func (t *UpdateTool) Spec() agent.ToolSpec {
 	return agent.ToolSpec{
 		Name:        UpdateToolName,
-		Description: "Update this WhatsApp user's saved food profile only when they explicitly provide cooking-relevant facts, pantry items, goals, recent meals, direct corrections, or consent-gated basic health profile facts for food suggestions.",
+		Description: "Update this KitchenOS user's saved food profile only when they explicitly provide cooking-relevant facts, pantry items, goals, recent meals, direct corrections, or consent-gated basic health profile facts for food suggestions.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

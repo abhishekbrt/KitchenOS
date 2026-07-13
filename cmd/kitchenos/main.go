@@ -6,15 +6,18 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"kitchenos/internal/agent"
+	"kitchenos/internal/chat"
 	"kitchenos/internal/config"
 	"kitchenos/internal/llm/gemini"
 	"kitchenos/internal/logging"
 	"kitchenos/internal/mcpclient"
 	"kitchenos/internal/memory"
+	"kitchenos/internal/telegram"
 	"kitchenos/internal/tools"
 	"kitchenos/internal/whatsapp"
 	"kitchenos/prompts"
@@ -47,11 +50,13 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		return err
 	}
 	logger.Info("app.starting",
+		"transport", cfg.Transport,
 		"model", cfg.Model,
 		"whatsapp_db", cfg.WhatsAppDB,
 		"app_db", cfg.AppDB,
 		"mcp_config", cfg.MCPConfig,
 		"allowed_phones_file", cfg.AllowedPhonesFile,
+		"allowed_telegram_users_file", cfg.AllowedTelegramUsersFile,
 		"log_level", cfg.LogLevel,
 		"log_format", cfg.LogFormat,
 		"log_identifiers", cfg.LogIdentifiers,
@@ -124,18 +129,49 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		return fmt.Errorf("initialize agent runner: %w", err)
 	}
 
-	client, err := whatsapp.NewClient(ctx, cfg.WhatsAppDB)
-	if err != nil {
-		return fmt.Errorf("initialize whatsapp client: %w", err)
-	}
-
-	allowedPhones, err := whatsapp.LoadAllowedPhones(cfg.AllowedPhonesFile)
-	if err != nil {
-		return fmt.Errorf("load allowed whatsapp phones: %w", err)
-	}
-
 	coordinator := agent.NewSessionCoordinator()
-	return whatsapp.Run(ctx, client, agent.NewSerializedRunnerWithCoordinator(runner, coordinator), memory.NewCommandsWithExecutor(memoryStore, sessions, coordinator, healthChallenges), memoryTransaction, allowedPhones, os.Stdout, logger)
+	chatService, err := chat.NewServiceWithExecutor(
+		runner,
+		memory.NewCommands(memoryStore, sessions, healthChallenges),
+		memoryTransaction,
+		coordinator,
+		logger,
+	)
+	if err != nil {
+		return fmt.Errorf("initialize chat service: %w", err)
+	}
+	return runTransport(ctx, cfg, chatService, logger)
+}
+
+func runTransport(ctx context.Context, cfg config.Config, chatService *chat.Service, logger *slog.Logger) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.Transport)) {
+	case "", config.TransportWhatsApp:
+		client, err := whatsapp.NewClient(ctx, cfg.WhatsAppDB)
+		if err != nil {
+			return fmt.Errorf("initialize whatsapp client: %w", err)
+		}
+		allowedPhones, err := whatsapp.LoadAllowedPhones(cfg.AllowedPhonesFile)
+		if err != nil {
+			return fmt.Errorf("load allowed whatsapp phones: %w", err)
+		}
+		return whatsapp.Run(ctx, client, chatService, allowedPhones, os.Stdout, logger)
+	case config.TransportTelegram:
+		allowedUsers, err := telegram.LoadAllowedUsers(cfg.AllowedTelegramUsersFile)
+		if err != nil {
+			return fmt.Errorf("load allowed Telegram users: %w", err)
+		}
+		client, err := telegram.NewClient(cfg.TelegramBotToken)
+		if err != nil {
+			return fmt.Errorf("initialize Telegram client: %w", err)
+		}
+		bot, err := telegram.NewBot(client, chatService, allowedUsers, logger)
+		if err != nil {
+			return fmt.Errorf("initialize Telegram bot: %w", err)
+		}
+		return bot.Run(ctx)
+	default:
+		return fmt.Errorf("unsupported transport %q", cfg.Transport)
+	}
 }
 
 func runMemoryCleanup(ctx context.Context, store *memory.Store, logger *slog.Logger) {

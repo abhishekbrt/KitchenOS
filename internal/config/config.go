@@ -9,6 +9,12 @@ import (
 )
 
 const (
+	// TransportWhatsApp selects the WhatsApp adapter.
+	TransportWhatsApp = "whatsapp"
+	// TransportTelegram selects the Telegram adapter.
+	TransportTelegram = "telegram"
+	// DefaultTransport preserves the existing WhatsApp runtime behavior.
+	DefaultTransport = TransportWhatsApp
 	// DefaultModel is the Gemini model used when KITCHENOS_MODEL is unset.
 	DefaultModel = "gemini-3.5-flash"
 	// DefaultWhatsAppDB is the SQLite path used for whatsmeow session state.
@@ -19,6 +25,8 @@ const (
 	DefaultMCPConfig = "mcp.json"
 	// DefaultAllowedPhonesFile is the local allowlist of private WhatsApp users.
 	DefaultAllowedPhonesFile = "data/allowed_phones.txt"
+	// DefaultAllowedTelegramUsersFile is the local allowlist of Telegram user IDs.
+	DefaultAllowedTelegramUsersFile = "data/allowed_telegram_users.txt"
 	// DefaultLogLevel is the minimum level emitted by the app logger.
 	DefaultLogLevel = "info"
 	// DefaultLogFormat is the human-readable stdout log format.
@@ -29,17 +37,20 @@ const (
 
 // Config contains runtime settings for the KitchenOS bot.
 type Config struct {
-	GeminiAPIKey        string
-	Model               string
-	WhatsAppDB          string
-	AppDB               string
-	MCPConfig           string
-	AllowedPhonesFile   string
-	LogLevel            string
-	LogFormat           string
-	LogIdentifiers      string
-	LogRedactionKey     string
-	MemoryEncryptionKey string
+	Transport                string
+	GeminiAPIKey             string
+	Model                    string
+	WhatsAppDB               string
+	AppDB                    string
+	MCPConfig                string
+	AllowedPhonesFile        string
+	TelegramBotToken         string
+	AllowedTelegramUsersFile string
+	LogLevel                 string
+	LogFormat                string
+	LogIdentifiers           string
+	LogRedactionKey          string
+	MemoryEncryptionKey      string
 }
 
 // Load reads configuration from .env and environment variables.
@@ -55,17 +66,23 @@ func LoadFiles(paths ...string) Config {
 
 func loadFromEnv() Config {
 	cfg := Config{
-		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
-		Model:               os.Getenv("KITCHENOS_MODEL"),
-		WhatsAppDB:          os.Getenv("KITCHENOS_WA_DB"),
-		AppDB:               os.Getenv("KITCHENOS_APP_DB"),
-		MCPConfig:           os.Getenv("KITCHENOS_MCP_CONFIG"),
-		AllowedPhonesFile:   os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
-		LogLevel:            os.Getenv("KITCHENOS_LOG_LEVEL"),
-		LogFormat:           os.Getenv("KITCHENOS_LOG_FORMAT"),
-		LogIdentifiers:      os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
-		LogRedactionKey:     os.Getenv("KITCHENOS_LOG_REDACTION_KEY"),
-		MemoryEncryptionKey: os.Getenv("KITCHENOS_MEMORY_ENCRYPTION_KEY"),
+		Transport:                os.Getenv("KITCHENOS_TRANSPORT"),
+		GeminiAPIKey:             os.Getenv("GEMINI_API_KEY"),
+		Model:                    os.Getenv("KITCHENOS_MODEL"),
+		WhatsAppDB:               os.Getenv("KITCHENOS_WA_DB"),
+		AppDB:                    os.Getenv("KITCHENOS_APP_DB"),
+		MCPConfig:                os.Getenv("KITCHENOS_MCP_CONFIG"),
+		AllowedPhonesFile:        os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
+		TelegramBotToken:         os.Getenv("TELEGRAM_BOT_TOKEN"),
+		AllowedTelegramUsersFile: os.Getenv("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE"),
+		LogLevel:                 os.Getenv("KITCHENOS_LOG_LEVEL"),
+		LogFormat:                os.Getenv("KITCHENOS_LOG_FORMAT"),
+		LogIdentifiers:           os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
+		LogRedactionKey:          os.Getenv("KITCHENOS_LOG_REDACTION_KEY"),
+		MemoryEncryptionKey:      os.Getenv("KITCHENOS_MEMORY_ENCRYPTION_KEY"),
+	}
+	if cfg.Transport == "" {
+		cfg.Transport = DefaultTransport
 	}
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
@@ -82,6 +99,9 @@ func loadFromEnv() Config {
 	if cfg.AllowedPhonesFile == "" {
 		cfg.AllowedPhonesFile = DefaultAllowedPhonesFile
 	}
+	if cfg.AllowedTelegramUsersFile == "" {
+		cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
+	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = DefaultLogLevel
 	}
@@ -96,14 +116,18 @@ func loadFromEnv() Config {
 
 // Validate returns an error when required configuration is missing.
 func (c Config) Validate() error {
+	transport := strings.ToLower(strings.TrimSpace(c.Transport))
+	if transport == "" {
+		transport = DefaultTransport
+	}
+	if transport != TransportWhatsApp && transport != TransportTelegram {
+		return errors.New("KITCHENOS_TRANSPORT must be whatsapp or telegram")
+	}
 	if c.GeminiAPIKey == "" {
 		return errors.New("GEMINI_API_KEY is required")
 	}
 	if c.Model == "" {
 		return errors.New("KITCHENOS_MODEL must not be empty")
-	}
-	if c.WhatsAppDB == "" {
-		return errors.New("KITCHENOS_WA_DB must not be empty")
 	}
 	if c.AppDB == "" {
 		return errors.New("KITCHENOS_APP_DB must not be empty")
@@ -114,8 +138,21 @@ func (c Config) Validate() error {
 	if c.MCPConfig == "" {
 		return errors.New("KITCHENOS_MCP_CONFIG must not be empty")
 	}
-	if c.AllowedPhonesFile == "" {
-		return errors.New("KITCHENOS_ALLOWED_PHONES_FILE must not be empty")
+	if transport == TransportWhatsApp {
+		if c.WhatsAppDB == "" {
+			return errors.New("KITCHENOS_WA_DB must not be empty")
+		}
+		if c.AllowedPhonesFile == "" {
+			return errors.New("KITCHENOS_ALLOWED_PHONES_FILE must not be empty")
+		}
+	}
+	if transport == TransportTelegram {
+		if strings.TrimSpace(c.TelegramBotToken) == "" {
+			return errors.New("TELEGRAM_BOT_TOKEN is required for telegram transport")
+		}
+		if strings.TrimSpace(c.AllowedTelegramUsersFile) == "" {
+			return errors.New("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE must not be empty")
+		}
 	}
 	if !validLogLevel(c.LogLevel) {
 		return errors.New("KITCHENOS_LOG_LEVEL must be one of debug, info, warn, error")

@@ -1,6 +1,6 @@
 # KitchenOS
 
-KitchenOS v1 is a Go CLI bot that connects WhatsApp to a provider-agnostic AI agent loop. The first provider implementation uses Google AI Studio/Gemini.
+KitchenOS v1 is a Go CLI bot that connects a private WhatsApp or Telegram chat to a provider-agnostic AI agent loop. The first provider implementation uses Google AI Studio/Gemini.
 
 ## Run
 
@@ -8,19 +8,22 @@ KitchenOS v1 is a Go CLI bot that connects WhatsApp to a provider-agnostic AI ag
 go run -buildvcs=false ./cmd/kitchenos
 ```
 
-Put your Google AI Studio key in `.env` before running.
+Put your Google AI Studio key and transport settings in `.env` before running. WhatsApp remains the default transport.
 
 On first run, scan the terminal QR code from WhatsApp's linked devices screen. The session is stored in `data/whatsapp.db` by default.
 
 ## Configuration
 
 - `GEMINI_API_KEY`: required Google AI Studio API key.
+- `KITCHENOS_TRANSPORT`: optional active chat adapter, `whatsapp` or `telegram`; defaults to `whatsapp`. One process runs one transport.
 - `KITCHENOS_MODEL`: optional Gemini model, defaults to `gemini-3.5-flash`.
 - `KITCHENOS_WA_DB`: optional whatsmeow SQLite session path, defaults to `data/whatsapp.db`.
 - `KITCHENOS_APP_DB`: optional KitchenOS profile and chat memory SQLite path, defaults to `data/kitchenos.db`.
 - `KITCHENOS_MEMORY_ENCRYPTION_KEY`: required base64-encoded 32-byte key used to encrypt durable kitchen-memory records. Keep it safe: losing it makes existing memory unreadable.
 - `KITCHENOS_MCP_CONFIG`: optional local MCP server config path, defaults to `mcp.json`.
 - `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
+- `TELEGRAM_BOT_TOKEN`: required only for the Telegram transport. Create the bot and token with Telegram's BotFather; never commit or log the token.
+- `KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE`: Telegram numeric user-ID allowlist path, defaults to `data/allowed_telegram_users.txt`.
 - `KITCHENOS_LOG_LEVEL`: optional log level, one of `debug`, `info`, `warn`, or `error`; defaults to `info`.
 - `KITCHENOS_LOG_FORMAT`: optional log format, either `text` or `json`; defaults to `text`.
 - `KITCHENOS_LOG_IDENTIFIERS`: optional identifier logging mode, either `redacted` or `raw`; defaults to `redacted`.
@@ -34,6 +37,27 @@ Create `data/allowed_phones.txt` with one international phone number per line, w
 # Allowed private-chat users
 12025550101
 ```
+
+### Telegram development transport
+
+Create a bot with BotFather, send it a message, and use Telegram's official Bot API `getUpdates` response to find your numeric `message.from.id`. Keep the token out of shell history and shared output. Create `data/allowed_telegram_users.txt`:
+
+```text
+# Stable numeric Telegram user IDs; usernames are not authorization
+123456789
+```
+
+Configure `.env`:
+
+```dotenv
+KITCHENOS_TRANSPORT=telegram
+TELEGRAM_BOT_TOKEN=replace-with-local-secret
+KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE=data/allowed_telegram_users.txt
+```
+
+Then run the normal `go run` command. Telegram uses long polling, so it works locally without a public HTTPS URL. Only one process may poll a bot token at a time. Any previously configured webhook is removed without dropping pending updates.
+
+Telegram accepts text, memory commands, and photos up to KitchenOS's 10 MB application limit. It ignores groups, channels, bots, unsupported media, and private users not present in the numeric allowlist.
 
 ## Prompts
 
@@ -61,7 +85,7 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 
 ## V1 Behavior
 
-- Replies only in private chats from phone numbers listed in `KITCHENOS_ALLOWED_PHONES_FILE`.
+- Replies only in private chats authorized by the selected transport's phone-number or numeric-user-ID allowlist.
 - Accepts text and image messages from allowlisted private chats, with image analysis available when the configured model supports image input.
 - Ignores groups, unlisted private chats, outgoing messages to other private chats, empty messages, unsupported media, and bot-sent messages.
 - Responds in the linked account's own "Message yourself" chat when that phone number is allowlisted.
@@ -69,13 +93,13 @@ MCP tool names are exposed to the model as `<server>__<tool>`, for example `file
 - Persists encrypted, typed kitchen memory in the KitchenOS SQLite app database.
 - Saves explicit v1 cooking facts: ingredients, likes/dislikes, goals, recent meals, and practical cooking constraints.
 - Saves basic health profile facts only after explicit opt-in in encrypted memory records.
-- Does not store raw WhatsApp phone numbers in profile identity fields; user rows are keyed by a session hash.
+- Does not store raw transport identifiers in profile identity fields; user rows are keyed by a session hash.
 
 ## Kitchen Memory
 
-KitchenOS creates one encrypted kitchen-memory space per allowlisted private chat. The database stores an HMAC-derived owner key, owner-bound HMAC item keys, encrypted event payloads, encrypted snapshots, and hashed inbound receipts; it does not store raw WhatsApp phone numbers or durable chat transcripts.
+KitchenOS creates one encrypted kitchen-memory space per allowlisted private chat. The database stores an HMAC-derived owner key, owner-bound HMAC item keys, encrypted event payloads, encrypted snapshots, and hashed inbound receipts; it does not store raw transport identifiers or durable chat transcripts.
 
-Completed replies are encrypted with their inbound receipt until WhatsApp delivery succeeds. A failed send is replayed on inbound redelivery without calling the model or applying memory twice; successful delivery removes the cached reply while retaining short-lived duplicate suppression.
+Completed replies are encrypted with their inbound receipt until transport delivery succeeds. A failed send is replayed on inbound redelivery without calling the model or applying memory twice; successful delivery removes the cached reply while retaining short-lived duplicate suppression.
 
 The model receives stable decision memory before each response: household/family size, dietary rules, food preferences, goals, restrictions, cooking time preference, cooking skill level, and kitchen equipment. It retrieves active pantry, recent-meal, or eligible health context through the read-only `get_kitchen_memory` tool only when the question needs those scopes. Health retrieval additionally requires an explicit personal-health purpose combined with a food-planning request.
 

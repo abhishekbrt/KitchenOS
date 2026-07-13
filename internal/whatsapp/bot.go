@@ -16,37 +16,20 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"kitchenos/internal/agent"
+	"kitchenos/internal/chat"
 )
 
 const (
 	defaultImageMIMEType = "image/jpeg"
-	maxImageBytes        = 10 * 1024 * 1024
-	imageTooLargeReply   = "That image is too large for me to analyze. Please send an image under 10 MB."
-	imageDownloadReply   = "I couldn't download that image. Please try sending it again."
 )
 
-// Responder runs the agent for an accepted WhatsApp input message.
-type Responder interface {
-	Run(ctx context.Context, req agent.RunRequest) (agent.RunResponse, error)
-}
-
-// CommandHandler handles deterministic user commands before agent execution.
-type CommandHandler interface {
-	Handle(ctx context.Context, sessionID, inputID, text string) (handled bool, reply string, err error)
-}
-
-// DeliveryTracker records successful delivery of a completed agent reply.
-type DeliveryTracker interface {
-	MarkDelivered(ctx context.Context, sessionID, inputID string) error
-}
-
 // Run connects the WhatsApp client and handles allowlisted private messages until ctx is canceled.
-func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, commands CommandHandler, deliveries DeliveryTracker, allowed *AllowedPhones, out io.Writer, logger *slog.Logger) error {
+func Run(ctx context.Context, client *whatsmeow.Client, service *chat.Service, allowed *AllowedPhones, out io.Writer, logger *slog.Logger) error {
 	if client == nil {
 		return fmt.Errorf("whatsapp client is required")
 	}
-	if responder == nil {
-		return fmt.Errorf("responder is required")
+	if service == nil {
+		return fmt.Errorf("chat service is required")
 	}
 	if allowed == nil {
 		return fmt.Errorf("allowed phones are required")
@@ -84,20 +67,7 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, com
 			logger.Debug("whatsapp.message.ignored", attrs...)
 			return
 		}
-		if commands != nil {
-			handled, reply, err := commands.Handle(ctx, input.SessionID, string(message.Info.ID), input.Text)
-			if err != nil {
-				logger.Warn("whatsapp.command.failed", "message_id", string(message.Info.ID), "error", err)
-				return
-			}
-			if handled {
-				if reply != "" {
-					sendReply(ctx, client, logger, sentMessages, message.Info.Chat, agent.NewRunID(), reply)
-				}
-				return
-			}
-		}
-		go handleMessage(ctx, client, responder, deliveries, logger, sentMessages, message, input)
+		go handleMessage(ctx, client, service, logger, sentMessages, message, input)
 	})
 
 	if err := client.Connect(); err != nil {
@@ -111,7 +81,7 @@ func Run(ctx context.Context, client *whatsmeow.Client, responder Responder, com
 	return nil
 }
 
-func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Responder, deliveries DeliveryTracker, logger *slog.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
+func handleMessage(ctx context.Context, client *whatsmeow.Client, service *chat.Service, logger *slog.Logger, sentMessages *sentMessageCache, message *events.Message, input Input) {
 	startedAt := time.Now()
 	runID := agent.NewRunID()
 	acceptedAttrs := append(whatsappMessageAttrs(message),
@@ -134,15 +104,15 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 		Content: input.Text,
 	}
 	if input.Image != nil {
-		if input.Image.GetFileLength() > maxImageBytes {
+		if input.Image.GetFileLength() > chat.MaxImageBytes {
 			logger.Warn("whatsapp.image.too_large",
 				"run_id", runID,
 				"chat_jid", message.Info.Chat.String(),
 				"message_id", string(message.Info.ID),
 				"declared_bytes", input.Image.GetFileLength(),
-				"max_bytes", maxImageBytes,
+				"max_bytes", chat.MaxImageBytes,
 			)
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageTooLargeReply)
+			_ = sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, chat.ImageTooLargeReply)
 			return
 		}
 		data, err := client.Download(ctx, input.Image)
@@ -155,18 +125,18 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 				"mime_type", imageMIMEType(input.Image),
 				"error", err,
 			)
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageDownloadReply)
+			_ = sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, chat.ImageDownloadReply)
 			return
 		}
-		if len(data) > maxImageBytes {
+		if len(data) > chat.MaxImageBytes {
 			logger.Warn("whatsapp.image.too_large",
 				"run_id", runID,
 				"chat_jid", message.Info.Chat.String(),
 				"message_id", string(message.Info.ID),
 				"downloaded_bytes", len(data),
-				"max_bytes", maxImageBytes,
+				"max_bytes", chat.MaxImageBytes,
 			)
-			sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, imageTooLargeReply)
+			_ = sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, chat.ImageTooLargeReply)
 			return
 		}
 		agentMessage.Attachments = []agent.Attachment{{
@@ -176,12 +146,12 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 		}}
 	}
 
-	resp, err := responder.Run(ctx, agent.RunRequest{
+	err := service.Handle(ctx, chat.Input{
 		RunID:     runID,
 		SessionID: input.SessionID,
 		InputID:   string(message.Info.ID),
-		AgentName: agent.DefaultAgentName,
-		Input:     []agent.Message{agentMessage},
+		Text:      input.Text,
+		Message:   agentMessage,
 		Metadata: map[string]string{
 			"transport":   "whatsapp",
 			"chat_jid":    message.Info.Chat.String(),
@@ -189,9 +159,11 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 			"message_id":  string(message.Info.ID),
 			"message_src": message.Info.SourceString(),
 		},
-	})
+	}, chat.SenderFunc(func(ctx context.Context, runID, reply string) error {
+		return sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, reply)
+	}))
 	if err != nil {
-		logger.Error("agent.reply_failed",
+		logger.Warn("whatsapp.message.handle_failed",
 			"run_id", runID,
 			"chat_jid", message.Info.Chat.String(),
 			"user_phone", input.Phone,
@@ -199,52 +171,6 @@ func handleMessage(ctx context.Context, client *whatsmeow.Client, responder Resp
 			"error", err,
 		)
 	}
-	reply := resp.Output.Content
-	if reply == "" {
-		logger.Warn("whatsapp.reply.skipped",
-			"run_id", runID,
-			"chat_jid", message.Info.Chat.String(),
-			"user_phone", input.Phone,
-			"reason", "empty_agent_reply",
-			"duration_ms", time.Since(startedAt).Milliseconds(),
-		)
-		return
-	}
-	sendErr, deliveryErr := sendReplyAndTrackDelivery(
-		ctx,
-		reply,
-		err,
-		func(reply string) error {
-			return sendReply(ctx, client, logger, sentMessages, message.Info.Chat, runID, reply)
-		},
-		deliveries,
-		input.SessionID,
-		string(message.Info.ID),
-	)
-	if sendErr != nil {
-		return
-	}
-	if deliveryErr != nil {
-		logger.Warn("whatsapp.reply.delivery_receipt_failed",
-			"run_id", runID,
-			"chat_jid", message.Info.Chat.String(),
-			"message_id", string(message.Info.ID),
-			"error", deliveryErr,
-		)
-	}
-}
-
-func sendReplyAndTrackDelivery(ctx context.Context, reply string, runErr error, send func(string) error, deliveries DeliveryTracker, sessionID, inputID string) (sendErr, deliveryErr error) {
-	if reply == "" || send == nil {
-		return nil, nil
-	}
-	if err := send(reply); err != nil {
-		return err, nil
-	}
-	if runErr != nil || deliveries == nil {
-		return nil, nil
-	}
-	return nil, deliveries.MarkDelivered(ctx, sessionID, inputID)
 }
 
 func sendReply(ctx context.Context, client *whatsmeow.Client, logger *slog.Logger, sentMessages *sentMessageCache, chat types.JID, runID, reply string) error {

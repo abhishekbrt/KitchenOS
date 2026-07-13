@@ -43,7 +43,7 @@ func NewTransaction(store *Store) *Transaction {
 	return &Transaction{store: store, runs: make(map[string]*pendingRun)}
 }
 
-// Begin rejects already committed WhatsApp input IDs before model execution.
+// Begin rejects already committed transport input IDs before model execution.
 func (t *Transaction) Begin(ctx context.Context, req agent.RunRequest) (agent.RunTransactionStart, error) {
 	if t == nil || t.store == nil || req.SessionID == "" || req.InputID == "" {
 		return agent.RunTransactionStart{}, nil
