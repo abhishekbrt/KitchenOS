@@ -15,13 +15,13 @@ import (
 type Service struct {
 	responder  Responder
 	commands   CommandHandler
-	deliveries DeliveryTracker
+	deliveries ReplyReceipts
 	executor   SessionExecutor
 	logger     *slog.Logger
 }
 
 // NewServiceWithExecutor creates message handling serialized across each complete session lifecycle.
-func NewServiceWithExecutor(responder Responder, commands CommandHandler, deliveries DeliveryTracker, executor SessionExecutor, logger *slog.Logger) (*Service, error) {
+func NewServiceWithExecutor(responder Responder, commands CommandHandler, deliveries ReplyReceipts, executor SessionExecutor, logger *slog.Logger) (*Service, error) {
 	service, err := NewService(responder, commands, deliveries, logger)
 	if err != nil {
 		return nil, err
@@ -34,7 +34,7 @@ func NewServiceWithExecutor(responder Responder, commands CommandHandler, delive
 }
 
 // NewService creates transport-neutral message handling.
-func NewService(responder Responder, commands CommandHandler, deliveries DeliveryTracker, logger *slog.Logger) (*Service, error) {
+func NewService(responder Responder, commands CommandHandler, deliveries ReplyReceipts, logger *slog.Logger) (*Service, error) {
 	if responder == nil {
 		return nil, errors.New("chat responder is required")
 	}
@@ -69,17 +69,51 @@ func (s *Service) Handle(ctx context.Context, input Input, sender Sender) error 
 }
 
 func (s *Service) handle(ctx context.Context, input Input, sender Sender) error {
+	if s.deliveries != nil {
+		receipt, err := s.deliveries.LookupReply(ctx, input.SessionID, input.InputID)
+		if err != nil {
+			return fmt.Errorf("look up chat reply receipt: %w", err)
+		}
+		if receipt.Found {
+			if receipt.Delivered {
+				return nil
+			}
+			if receipt.Reply != "" {
+				if err := sender.Send(ctx, agent.NewRunID(), receipt.Reply); err != nil {
+					return fmt.Errorf("%w: replay chat reply: %w", ErrDelivery, err)
+				}
+			}
+			if err := s.deliveries.MarkDelivered(ctx, input.SessionID, input.InputID); err != nil {
+				return fmt.Errorf("%w: mark replayed reply delivered: %w", ErrDelivery, err)
+			}
+			s.logger.Info("chat.reply.replayed")
+			return nil
+		}
+	}
+
 	if s.commands != nil {
 		handled, reply, err := s.commands.Handle(ctx, input.SessionID, input.InputID, input.Text)
 		if err != nil {
 			return fmt.Errorf("handle chat command: %w", err)
 		}
 		if handled {
-			if reply == "" {
-				return nil
+			if s.deliveries != nil {
+				// The command side effect and receipt write are not atomic across a
+				// process crash; command-specific transactions would be needed to
+				// close that residual interval.
+				if err := s.deliveries.RecordReply(ctx, input.SessionID, input.InputID, reply); err != nil {
+					return fmt.Errorf("record command reply: %w", err)
+				}
 			}
-			if err := sender.Send(ctx, agent.NewRunID(), reply); err != nil {
-				return fmt.Errorf("%w: send command reply: %w", ErrDelivery, err)
+			if reply != "" {
+				if err := sender.Send(ctx, agent.NewRunID(), reply); err != nil {
+					return fmt.Errorf("%w: send command reply: %w", ErrDelivery, err)
+				}
+			}
+			if s.deliveries != nil {
+				if err := s.deliveries.MarkDelivered(ctx, input.SessionID, input.InputID); err != nil {
+					return fmt.Errorf("%w: mark command reply delivered: %w", ErrDelivery, err)
+				}
 			}
 			return nil
 		}

@@ -59,6 +59,8 @@ Then run the normal `go run` command. Telegram uses long polling, so it works lo
 
 Telegram accepts text, memory commands, and photos up to KitchenOS's 10 MB application limit. It ignores groups, channels, bots, unsupported media, and private users not present in the numeric allowlist.
 
+Telegram delivery retries honor server flood-control delays and are limited to ten attempts per update during one process lifetime. Permanent recipient failures are abandoned so one blocked or deleted chat cannot stop unrelated users; a competing long poller is treated as a fatal configuration error. Command replies are recorded before sending so ordinary redelivery does not repeat command effects. A process crash between a command effect and that receipt write can still repeat the command, and an ambiguous failure after part of a multi-segment reply can duplicate earlier segments.
+
 ## Prompts
 
 KitchenOS embeds prompt files from `prompts/` into the binary. The main system prompt lives in `prompts/system.md`, and profile-context guidance lives in `prompts/profile_context.md`.

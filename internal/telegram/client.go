@@ -20,6 +20,7 @@ const (
 
 // APIError is a Telegram Bot API failure safe for structured diagnostics.
 type APIError struct {
+	Method      string
 	Code        int
 	Description string
 	RetryAfter  time.Duration
@@ -28,6 +29,9 @@ type APIError struct {
 func (e *APIError) Error() string {
 	if e == nil {
 		return "telegram API error"
+	}
+	if e.Method != "" {
+		return fmt.Sprintf("telegram API %s error %d: %s", e.Method, e.Code, e.Description)
 	}
 	return fmt.Sprintf("telegram API error %d: %s", e.Code, e.Description)
 }
@@ -118,7 +122,7 @@ func (c *Client) DownloadFile(ctx context.Context, filePath string, maxBytes int
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, &APIError{Code: resp.StatusCode, Description: "file download failed"}
+		return nil, &APIError{Method: "downloadFile", Code: resp.StatusCode, Description: "file download failed"}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
@@ -176,7 +180,7 @@ func (c *Client) call(ctx context.Context, method string, payload, result any) e
 		if description == "" {
 			description = "request failed"
 		}
-		return &APIError{Code: code, Description: description, RetryAfter: time.Duration(envelope.Parameters.RetryAfter) * time.Second}
+		return &APIError{Method: method, Code: code, Description: description, RetryAfter: time.Duration(envelope.Parameters.RetryAfter) * time.Second}
 	}
 	if result == nil || len(envelope.Result) == 0 || string(envelope.Result) == "null" {
 		return nil

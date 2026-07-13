@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kitchenos/internal/agent"
+	"kitchenos/internal/chat"
 	"kitchenos/internal/profile"
 )
 
@@ -37,6 +38,7 @@ type Change struct {
 }
 
 var _ agent.RunTransaction = (*Transaction)(nil)
+var _ chat.ReplyReceipts = (*Transaction)(nil)
 
 // NewTransaction creates a run transaction backed by store.
 func NewTransaction(store *Store) *Transaction {
@@ -51,28 +53,18 @@ func (t *Transaction) Begin(ctx context.Context, req agent.RunRequest) (agent.Ru
 	if err := ctx.Err(); err != nil {
 		return agent.RunTransactionStart{}, err
 	}
-	owner := t.store.ownerKey(req.SessionID)
-	sourceHash := t.store.sourceHash(req.InputID)
-	t.store.mu.Lock()
-	var replyNonce, replyPayload []byte
-	var deliveredAt sql.NullString
-	err := t.store.db.QueryRowContext(ctx, `SELECT reply_nonce, reply_payload, delivered_at FROM inbound_receipts WHERE owner_key = ? AND source_hash = ?`, owner, sourceHash).Scan(&replyNonce, &replyPayload, &deliveredAt)
-	t.store.mu.Unlock()
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	} else if err == nil {
-		if deliveredAt.Valid || len(replyNonce) == 0 || len(replyPayload) == 0 {
+	receipt, err := t.LookupReply(ctx, req.SessionID, req.InputID)
+	if err != nil {
+		return agent.RunTransactionStart{}, err
+	}
+	if receipt.Found {
+		if receipt.Delivered || receipt.Reply == "" {
 			return agent.RunTransactionStart{Completed: true}, nil
 		}
-		var output agent.Message
-		if err := t.store.decrypt(owner, replyNonce, replyPayload, &output); err != nil {
-			return agent.RunTransactionStart{}, fmt.Errorf("load pending reply: %w", err)
-		}
-		return agent.RunTransactionStart{Completed: true, Output: output}, nil
+		return agent.RunTransactionStart{Completed: true, Output: agent.Message{Role: agent.RoleAssistant, Content: receipt.Reply}}, nil
 	}
-	if err != nil {
-		return agent.RunTransactionStart{}, fmt.Errorf("check input receipt: %w", err)
-	}
+	owner := t.store.ownerKey(req.SessionID)
+	sourceHash := t.store.sourceHash(req.InputID)
 	sourceText := ""
 	for _, message := range req.Input {
 		if message.Role == agent.RoleUser {
@@ -84,6 +76,56 @@ func (t *Transaction) Begin(ctx context.Context, req agent.RunRequest) (agent.Ru
 	t.runs[req.RunID] = &pendingRun{owner: owner, sourceHash: sourceHash, sourceText: sourceText}
 	t.mu.Unlock()
 	return agent.RunTransactionStart{}, nil
+}
+
+// LookupReply returns a decrypted pending reply or delivered marker.
+func (t *Transaction) LookupReply(ctx context.Context, sessionID, inputID string) (chat.ReplyReceipt, error) {
+	if t == nil || t.store == nil || sessionID == "" || inputID == "" {
+		return chat.ReplyReceipt{}, errors.New("reply receipt is not configured")
+	}
+	owner := t.store.ownerKey(sessionID)
+	sourceHash := t.store.sourceHash(inputID)
+	t.store.mu.Lock()
+	var replyNonce, replyPayload []byte
+	var deliveredAt sql.NullString
+	err := t.store.db.QueryRowContext(ctx, `SELECT reply_nonce, reply_payload, delivered_at FROM inbound_receipts WHERE owner_key = ? AND source_hash = ?`, owner, sourceHash).Scan(&replyNonce, &replyPayload, &deliveredAt)
+	t.store.mu.Unlock()
+	if errors.Is(err, sql.ErrNoRows) {
+		return chat.ReplyReceipt{}, nil
+	}
+	if err != nil {
+		return chat.ReplyReceipt{}, fmt.Errorf("check input receipt: %w", err)
+	}
+	receipt := chat.ReplyReceipt{Found: true, Delivered: deliveredAt.Valid}
+	if receipt.Delivered || len(replyNonce) == 0 || len(replyPayload) == 0 {
+		return receipt, nil
+	}
+	var output agent.Message
+	if err := t.store.decrypt(owner, replyNonce, replyPayload, &output); err != nil {
+		return chat.ReplyReceipt{}, fmt.Errorf("load pending reply: %w", err)
+	}
+	receipt.Reply = output.Content
+	return receipt, nil
+}
+
+// RecordReply stores an encrypted reply before its first delivery attempt.
+func (t *Transaction) RecordReply(ctx context.Context, sessionID, inputID, reply string) error {
+	if t == nil || t.store == nil || sessionID == "" || inputID == "" {
+		return errors.New("reply receipt is not configured")
+	}
+	owner := t.store.ownerKey(sessionID)
+	sourceHash := t.store.sourceHash(inputID)
+	nonce, payload, err := t.store.encrypt(owner, agent.Message{Role: agent.RoleAssistant, Content: reply})
+	if err != nil {
+		return fmt.Errorf("encrypt pending reply: %w", err)
+	}
+	t.store.mu.Lock()
+	_, err = t.store.db.ExecContext(ctx, `INSERT INTO inbound_receipts(owner_key, source_hash, reply_nonce, reply_payload, created_at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(owner_key, source_hash) DO NOTHING`, owner, sourceHash, nonce, payload, t.store.now().UTC().Format(time.RFC3339Nano))
+	t.store.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("record processed input: %w", err)
+	}
+	return nil
 }
 
 // Stage validates evidence against the current user message and holds a

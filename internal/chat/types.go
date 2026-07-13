@@ -30,8 +30,17 @@ type CommandHandler interface {
 	Handle(ctx context.Context, sessionID, inputID, text string) (handled bool, reply string, err error)
 }
 
-// DeliveryTracker records successful delivery of a completed agent reply.
-type DeliveryTracker interface {
+// ReplyReceipt is the durable delivery state for one transport input.
+type ReplyReceipt struct {
+	Found     bool
+	Delivered bool
+	Reply     string
+}
+
+// ReplyReceipts stores encrypted replies and their delivery state.
+type ReplyReceipts interface {
+	LookupReply(ctx context.Context, sessionID, inputID string) (ReplyReceipt, error)
+	RecordReply(ctx context.Context, sessionID, inputID, reply string) error
 	MarkDelivered(ctx context.Context, sessionID, inputID string) error
 }
 

@@ -35,8 +35,40 @@ func (f *fakeCommands) Handle(_ context.Context, _, _, _ string) (bool, string, 
 
 type fakeDeliveries struct{ calls int }
 
+func (f *fakeDeliveries) LookupReply(context.Context, string, string) (ReplyReceipt, error) {
+	return ReplyReceipt{}, nil
+}
+
+func (f *fakeDeliveries) RecordReply(context.Context, string, string, string) error { return nil }
+
 func (f *fakeDeliveries) MarkDelivered(_ context.Context, _, _ string) error {
 	f.calls++
+	return nil
+}
+
+type fakeReplyReceipts struct {
+	receipt     ReplyReceipt
+	lookupCalls int
+	recordCalls int
+	markCalls   int
+	recorded    string
+}
+
+func (f *fakeReplyReceipts) LookupReply(context.Context, string, string) (ReplyReceipt, error) {
+	f.lookupCalls++
+	return f.receipt, nil
+}
+
+func (f *fakeReplyReceipts) RecordReply(_ context.Context, _, _, reply string) error {
+	f.recordCalls++
+	f.recorded = reply
+	f.receipt = ReplyReceipt{Found: true, Reply: reply}
+	return nil
+}
+
+func (f *fakeReplyReceipts) MarkDelivered(context.Context, string, string) error {
+	f.markCalls++
+	f.receipt = ReplyReceipt{Found: true, Delivered: true}
 	return nil
 }
 
@@ -90,6 +122,49 @@ func TestServiceHandlesCommandsBeforeAgent(t *testing.T) {
 	}))
 	if err != nil || sent != "memory" || responder.calls != 0 {
 		t.Fatalf("Handle() = sent %q, responder calls %d, error %v", sent, responder.calls, err)
+	}
+}
+
+func TestServiceReplaysRecordedCommandReplyWithoutExecutingCommand(t *testing.T) {
+	responder := &fakeResponder{}
+	commands := &fakeCommands{handled: true, reply: "new reply"}
+	receipts := &fakeReplyReceipts{receipt: ReplyReceipt{Found: true, Reply: "cached reply"}}
+	service, _ := NewService(responder, commands, receipts, nil)
+	var sent string
+	err := service.Handle(context.Background(), Input{SessionID: "s", InputID: "i", Text: "/delete"}, SenderFunc(func(_ context.Context, _ string, reply string) error {
+		sent = reply
+		return nil
+	}))
+	if err != nil || sent != "cached reply" || commands.calls != 0 || responder.calls != 0 || receipts.markCalls != 1 {
+		t.Fatalf("Handle() sent=%q command=%d responder=%d marked=%d error=%v", sent, commands.calls, responder.calls, receipts.markCalls, err)
+	}
+}
+
+func TestServiceCommandSendFailureLeavesRecordedReplyForReplay(t *testing.T) {
+	commands := &fakeCommands{handled: true, reply: "deleted"}
+	receipts := &fakeReplyReceipts{}
+	service, _ := NewService(&fakeResponder{}, commands, receipts, nil)
+	sendErr := errors.New("blocked")
+	err := service.Handle(context.Background(), Input{SessionID: "s", InputID: "i", Text: "/confirm-delete"}, SenderFunc(func(context.Context, string, string) error {
+		return sendErr
+	}))
+	if !errors.Is(err, ErrDelivery) || !errors.Is(err, sendErr) || commands.calls != 1 || receipts.recordCalls != 1 || receipts.recorded != "deleted" || receipts.markCalls != 0 {
+		t.Fatalf("Handle() command=%d record=%d/%q mark=%d error=%v", commands.calls, receipts.recordCalls, receipts.recorded, receipts.markCalls, err)
+	}
+}
+
+func TestServiceDeliveredDuplicateIsNoOp(t *testing.T) {
+	commands := &fakeCommands{handled: true, reply: "reply"}
+	responder := &fakeResponder{}
+	receipts := &fakeReplyReceipts{receipt: ReplyReceipt{Found: true, Delivered: true}}
+	service, _ := NewService(responder, commands, receipts, nil)
+	sends := 0
+	err := service.Handle(context.Background(), Input{SessionID: "s", InputID: "i", Text: "/memory"}, SenderFunc(func(context.Context, string, string) error {
+		sends++
+		return nil
+	}))
+	if err != nil || sends != 0 || commands.calls != 0 || responder.calls != 0 {
+		t.Fatalf("Handle() sends=%d command=%d responder=%d error=%v", sends, commands.calls, responder.calls, err)
 	}
 }
 

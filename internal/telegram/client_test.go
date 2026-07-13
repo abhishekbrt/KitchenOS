@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,11 +59,45 @@ func TestClientReturnsRetryAfter(t *testing.T) {
 	client, _ := newClient("secret", server.URL, server.Client())
 	err := client.SendMessage(context.Background(), 42, "reply")
 	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != 429 || apiErr.RetryAfter != 3*time.Second {
+	if !errors.As(err, &apiErr) || apiErr.Method != "sendMessage" || apiErr.Code != 429 || apiErr.RetryAfter != 3*time.Second {
 		t.Fatalf("error = %#v", err)
 	}
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatalf("error leaked token: %v", err)
+	}
+}
+
+func TestClientAPIErrorRetainsMethodAndStatus(t *testing.T) {
+	tests := []struct {
+		method string
+		code   int
+	}{
+		{method: "sendMessage", code: 400},
+		{method: "sendMessage", code: 403},
+		{method: "sendMessage", code: 500},
+		{method: "getUpdates", code: 401},
+		{method: "getUpdates", code: 404},
+		{method: "getUpdates", code: 409},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+"/"+fmt.Sprint(tt.code), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.code)
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":"failure"}`, tt.code)
+			}))
+			defer server.Close()
+			client, _ := newClient("secret", server.URL, server.Client())
+			var err error
+			if tt.method == "sendMessage" {
+				err = client.SendMessage(context.Background(), 42, "reply")
+			} else {
+				_, err = client.GetUpdates(context.Background(), 0, 1)
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Method != tt.method || apiErr.Code != tt.code {
+				t.Fatalf("error = %#v", err)
+			}
+		})
 	}
 }
 

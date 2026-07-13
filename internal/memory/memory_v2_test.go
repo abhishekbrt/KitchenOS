@@ -92,6 +92,41 @@ func TestPendingReplyReplaysUntilDeliveryIsMarked(t *testing.T) {
 	}
 }
 
+func TestReplyReceiptOperationsEncryptAndPreserveFirstReply(t *testing.T) {
+	store := testStore(t)
+	transaction := NewTransaction(store)
+	ctx := context.Background()
+
+	missing, err := transaction.LookupReply(ctx, "user-1", "message-1")
+	if err != nil || missing.Found {
+		t.Fatalf("missing receipt = %#v, %v", missing, err)
+	}
+	if err := transaction.RecordReply(ctx, "user-1", "message-1", "first reply"); err != nil {
+		t.Fatal(err)
+	}
+	if err := transaction.RecordReply(ctx, "user-1", "message-1", "replacement reply"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := transaction.LookupReply(ctx, "user-1", "message-1")
+	if err != nil || !pending.Found || pending.Delivered || pending.Reply != "first reply" {
+		t.Fatalf("pending receipt = %#v, %v", pending, err)
+	}
+	var payload []byte
+	if err := store.db.QueryRow(`SELECT reply_payload FROM inbound_receipts`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(payload, []byte("first reply")) {
+		t.Fatalf("receipt stored plaintext reply: %q", payload)
+	}
+	if err := transaction.MarkDelivered(ctx, "user-1", "message-1"); err != nil {
+		t.Fatal(err)
+	}
+	delivered, err := transaction.LookupReply(ctx, "user-1", "message-1")
+	if err != nil || !delivered.Found || !delivered.Delivered || delivered.Reply != "" {
+		t.Fatalf("delivered receipt = %#v, %v", delivered, err)
+	}
+}
+
 func TestItemKeysAreBoundToOwner(t *testing.T) {
 	store := testStore(t)
 	operation := Operation{Name: OpAddFoodPreference, Value: "spicy", Evidence: "spicy"}
