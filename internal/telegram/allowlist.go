@@ -45,9 +45,6 @@ func LoadAllowedUsers(path string) (*AllowedUsers, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read allowed Telegram users file: %w", err)
 	}
-	if len(allowed.ids) == 0 {
-		return nil, fmt.Errorf("allowed Telegram users file contains no user IDs")
-	}
 	return allowed, nil
 }
 

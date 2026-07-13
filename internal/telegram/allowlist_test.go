@@ -20,8 +20,8 @@ func TestLoadAllowedUsers(t *testing.T) {
 	}
 }
 
-func TestLoadAllowedUsersRejectsInvalidAndEmptyFiles(t *testing.T) {
-	for name, content := range map[string]string{"invalid": "username\n", "non-positive": "0\n", "empty": "# none\n"} {
+func TestLoadAllowedUsersRejectsInvalidFiles(t *testing.T) {
+	for name, content := range map[string]string{"invalid": "username\n", "non-positive": "0\n"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "users.txt")
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -31,5 +31,16 @@ func TestLoadAllowedUsersRejectsInvalidAndEmptyFiles(t *testing.T) {
 				t.Fatal("LoadAllowedUsers() error = nil")
 			}
 		})
+	}
+}
+
+func TestLoadAllowedUsersAllowsEmptyBootstrapFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.txt")
+	if err := os.WriteFile(path, []byte("# runtime approvals only\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allowed, err := LoadAllowedUsers(path)
+	if err != nil || allowed.Allows(1) {
+		t.Fatalf("LoadAllowedUsers() = %#v, %v", allowed, err)
 	}
 }

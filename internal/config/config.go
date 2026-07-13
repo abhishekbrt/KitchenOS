@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -46,6 +47,7 @@ type Config struct {
 	AllowedPhonesFile        string
 	TelegramBotToken         string
 	AllowedTelegramUsersFile string
+	TelegramAdminUserID      int64
 	LogLevel                 string
 	LogFormat                string
 	LogIdentifiers           string
@@ -75,6 +77,7 @@ func loadFromEnv() Config {
 		AllowedPhonesFile:        os.Getenv("KITCHENOS_ALLOWED_PHONES_FILE"),
 		TelegramBotToken:         os.Getenv("TELEGRAM_BOT_TOKEN"),
 		AllowedTelegramUsersFile: os.Getenv("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE"),
+		TelegramAdminUserID:      parsePositiveInt64(os.Getenv("KITCHENOS_TELEGRAM_ADMIN_USER_ID")),
 		LogLevel:                 os.Getenv("KITCHENOS_LOG_LEVEL"),
 		LogFormat:                os.Getenv("KITCHENOS_LOG_FORMAT"),
 		LogIdentifiers:           os.Getenv("KITCHENOS_LOG_IDENTIFIERS"),
@@ -153,6 +156,9 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.AllowedTelegramUsersFile) == "" {
 			return errors.New("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE must not be empty")
 		}
+		if c.TelegramAdminUserID <= 0 {
+			return errors.New("KITCHENOS_TELEGRAM_ADMIN_USER_ID must be a positive Telegram user ID")
+		}
 	}
 	if !validLogLevel(c.LogLevel) {
 		return errors.New("KITCHENOS_LOG_LEVEL must be one of debug, info, warn, error")
@@ -164,6 +170,14 @@ func (c Config) Validate() error {
 		return errors.New("KITCHENOS_LOG_IDENTIFIERS must be redacted or raw")
 	}
 	return nil
+}
+
+func parsePositiveInt64(value string) int64 {
+	id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
 }
 
 func validLogLevel(value string) bool {

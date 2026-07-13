@@ -127,6 +127,57 @@ func TestReplyReceiptOperationsEncryptAndPreserveFirstReply(t *testing.T) {
 	}
 }
 
+func TestTelegramAccessRequestApprovalIsEncryptedAndDurable(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	request, err := store.RequestTelegramAccess(ctx, 987654321, "Grandma")
+	if err != nil || !request.Created || request.Token == "" {
+		t.Fatalf("RequestTelegramAccess() = %#v, %v", request, err)
+	}
+	repeated, err := store.RequestTelegramAccess(ctx, 987654321, "Changed name")
+	if err != nil || repeated.Created || repeated.Token != request.Token {
+		t.Fatalf("repeated request = %#v, %v", repeated, err)
+	}
+	var userKey, tokenKey string
+	var payload []byte
+	if err := store.db.QueryRow(`SELECT user_key, token_key, payload FROM telegram_access_requests`).Scan(&userKey, &tokenKey, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, plaintext := range []string{"987654321", "Grandma", request.Token} {
+		if strings.Contains(userKey, plaintext) || strings.Contains(tokenKey, plaintext) || bytes.Contains(payload, []byte(plaintext)) {
+			t.Fatalf("Telegram request leaked plaintext %q", plaintext)
+		}
+	}
+	if err := store.RecordTelegramAdminMessage(ctx, request.Token, 77); err != nil {
+		t.Fatal(err)
+	}
+	decision, err := store.DecideTelegramAccess(ctx, request.Token, true)
+	if err != nil || decision.State != "approved" || decision.UserID != 987654321 || decision.AdminMessageID != 77 {
+		t.Fatalf("DecideTelegramAccess() = %#v, %v", decision, err)
+	}
+	approved, err := store.IsTelegramApproved(ctx, 987654321)
+	if err != nil || !approved {
+		t.Fatalf("IsTelegramApproved() = %v, %v", approved, err)
+	}
+	repeatedDecision, err := store.DecideTelegramAccess(ctx, request.Token, false)
+	if err != nil || !repeatedDecision.AlreadyDecided || repeatedDecision.State != "approved" {
+		t.Fatalf("repeated decision = %#v, %v", repeatedDecision, err)
+	}
+	if err := store.MarkTelegramApplicantNotified(ctx, request.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteTelegramDecisionNotification(ctx, request.Token); err != nil {
+		t.Fatal(err)
+	}
+	var retainedPayload int
+	if err := store.db.QueryRow(`SELECT COUNT(payload) FROM telegram_access_requests`).Scan(&retainedPayload); err != nil {
+		t.Fatal(err)
+	}
+	if retainedPayload != 0 {
+		t.Fatalf("completed request retained encrypted applicant payload")
+	}
+}
+
 func TestItemKeysAreBoundToOwner(t *testing.T) {
 	store := testStore(t)
 	operation := Operation{Name: OpAddFoodPreference, Value: "spicy", Evidence: "spicy"}

@@ -33,6 +33,10 @@ type AcceptedUpdate struct {
 
 // ExtractAcceptedUpdate applies private-chat authorization and normalization.
 func ExtractAcceptedUpdate(update Update, allowed *AllowedUsers) (AcceptedUpdate, bool, IgnoreReason) {
+	return extractAcceptedUpdate(update, func(id int64) bool { return allowed.Allows(id) })
+}
+
+func extractAcceptedUpdate(update Update, allows func(int64) bool) (AcceptedUpdate, bool, IgnoreReason) {
 	message := update.Message
 	if message == nil {
 		return AcceptedUpdate{}, false, IgnoreNoMessage
@@ -46,7 +50,7 @@ func ExtractAcceptedUpdate(update Update, allowed *AllowedUsers) (AcceptedUpdate
 	if message.From.IsBot {
 		return AcceptedUpdate{}, false, IgnoreBotSender
 	}
-	if !allowed.Allows(message.From.ID) {
+	if !allows(message.From.ID) {
 		return AcceptedUpdate{}, false, IgnoreNotAllowlisted
 	}
 

@@ -24,6 +24,7 @@ On first run, scan the terminal QR code from WhatsApp's linked devices screen. T
 - `KITCHENOS_ALLOWED_PHONES_FILE`: private-chat allowlist path, defaults to `data/allowed_phones.txt`.
 - `TELEGRAM_BOT_TOKEN`: required only for the Telegram transport. Create the bot and token with Telegram's BotFather; never commit or log the token.
 - `KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE`: Telegram numeric user-ID allowlist path, defaults to `data/allowed_telegram_users.txt`.
+- `KITCHENOS_TELEGRAM_ADMIN_USER_ID`: required for Telegram; the single administrator who automatically has access and receives approval requests.
 - `KITCHENOS_LOG_LEVEL`: optional log level, one of `debug`, `info`, `warn`, or `error`; defaults to `info`.
 - `KITCHENOS_LOG_FORMAT`: optional log format, either `text` or `json`; defaults to `text`.
 - `KITCHENOS_LOG_IDENTIFIERS`: optional identifier logging mode, either `redacted` or `raw`; defaults to `redacted`.
@@ -53,11 +54,14 @@ Configure `.env`:
 KITCHENOS_TRANSPORT=telegram
 TELEGRAM_BOT_TOKEN=replace-with-local-secret
 KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE=data/allowed_telegram_users.txt
+KITCHENOS_TELEGRAM_ADMIN_USER_ID=replace-with-your-numeric-user-id
 ```
 
 Then run the normal `go run` command. Telegram uses long polling, so it works locally without a public HTTPS URL. Only one process may poll a bot token at a time. Any previously configured webhook is removed without dropping pending updates.
 
 Telegram accepts text, memory commands, and photos up to KitchenOS's 10 MB application limit. It ignores groups, channels, bots, unsupported media, and private users not present in the numeric allowlist.
+
+Before starting KitchenOS, open the bot from the configured administrator account and press **Start** once. Unknown private users can then press **Start** and **Request access**. The administrator receives private **Approve** and **Reject** buttons; approved access is stored securely in the KitchenOS database. The static user-ID file remains available for bootstrap and emergency access and may contain only comments when runtime approvals are used.
 
 Telegram delivery retries honor server flood-control delays and are limited to ten attempts per update during one process lifetime. Permanent recipient failures are abandoned so one blocked or deleted chat cannot stop unrelated users; a competing long poller is treated as a fatal configuration error. Command replies are recorded before sending so ordinary redelivery does not repeat command effects. A process crash between a command effect and that receipt write can still repeat the command, and an ambiguous failure after part of a multi-segment reply can duplicate earlier segments.
 

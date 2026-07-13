@@ -88,7 +88,7 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds in
 		Offset         int64    `json:"offset,omitempty"`
 		Timeout        int      `json:"timeout"`
 		AllowedUpdates []string `json:"allowed_updates"`
-	}{Offset: offset, Timeout: timeoutSeconds, AllowedUpdates: []string{"message"}}
+	}{Offset: offset, Timeout: timeoutSeconds, AllowedUpdates: []string{"message", "callback_query"}}
 	var updates []Update
 	err := c.call(ctx, "getUpdates", payload, &updates)
 	return updates, err
@@ -136,12 +136,32 @@ func (c *Client) DownloadFile(ctx context.Context, filePath string, maxBytes int
 
 // SendMessage sends a plain-text private-chat reply.
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string) error {
+	_, err := c.SendMessageWithKeyboard(ctx, chatID, text, nil)
+	return err
+}
+
+// SendMessageWithKeyboard sends text with an optional inline keyboard.
+func (c *Client) SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, markup *InlineKeyboardMarkup) (Message, error) {
 	payload := struct {
-		ChatID int64  `json:"chat_id"`
-		Text   string `json:"text"`
-	}{ChatID: chatID, Text: text}
+		ChatID      int64                 `json:"chat_id"`
+		Text        string                `json:"text"`
+		ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+	}{ChatID: chatID, Text: text, ReplyMarkup: markup}
 	var message Message
-	return c.call(ctx, "sendMessage", payload, &message)
+	err := c.call(ctx, "sendMessage", payload, &message)
+	return message, err
+}
+
+// AnswerCallbackQuery acknowledges an inline-button action.
+func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID, text string) error {
+	var result bool
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": callbackID, "text": text}, &result)
+}
+
+// EditMessageText replaces a private message and removes its inline keyboard.
+func (c *Client) EditMessageText(ctx context.Context, chatID int64, messageID int64, text string) error {
+	var message Message
+	return c.call(ctx, "editMessageText", map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "reply_markup": InlineKeyboardMarkup{}}, &message)
 }
 
 func (c *Client) call(ctx context.Context, method string, payload, result any) error {

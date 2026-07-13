@@ -28,6 +28,12 @@ func (s *Store) CleanupExpired(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM inbound_receipts WHERE created_at < ?`, now.Add(-receiptRetention).Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("delete expired input receipts: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE telegram_access_requests SET state = ? WHERE state = ? AND expires_at <= ?`, "expired", "pending", now.Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("expire Telegram access requests: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM telegram_access_requests WHERE state IN (?, ?, ?) AND COALESCE(decided_at, expires_at) < ?`, "approved", "rejected", "expired", now.Add(-30*24*time.Hour).Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("delete old Telegram access requests: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT owner_key, nonce, payload FROM kitchen_snapshots`)
 	if err != nil {
 		return fmt.Errorf("load snapshots for cleanup: %w", err)

@@ -16,6 +16,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KITCHENOS_ALLOWED_PHONES_FILE", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "")
 	t.Setenv("KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE", "")
+	t.Setenv("KITCHENOS_TELEGRAM_ADMIN_USER_ID", "")
 	t.Setenv("KITCHENOS_LOG_LEVEL", "")
 	t.Setenv("KITCHENOS_LOG_FORMAT", "")
 	t.Setenv("KITCHENOS_LOG_IDENTIFIERS", "")
@@ -75,6 +76,7 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_ALLOWED_PHONES_FILE")
 	unsetEnv(t, "TELEGRAM_BOT_TOKEN")
 	unsetEnv(t, "KITCHENOS_ALLOWED_TELEGRAM_USERS_FILE")
+	unsetEnv(t, "KITCHENOS_TELEGRAM_ADMIN_USER_ID")
 	unsetEnv(t, "KITCHENOS_LOG_LEVEL")
 	unsetEnv(t, "KITCHENOS_LOG_FORMAT")
 	unsetEnv(t, "KITCHENOS_LOG_IDENTIFIERS")
@@ -82,7 +84,7 @@ func TestLoadFiles(t *testing.T) {
 	unsetEnv(t, "KITCHENOS_MEMORY_ENCRYPTION_KEY")
 
 	envPath := filepath.Join(t.TempDir(), ".env")
-	content := []byte("KITCHENOS_TRANSPORT=telegram\nGEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nTELEGRAM_BOT_TOKEN=file-token\nKITCHENOS_ALLOWED_TELEGRAM_USERS_FILE=file-telegram-users.txt\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\nKITCHENOS_MEMORY_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n")
+	content := []byte("KITCHENOS_TRANSPORT=telegram\nGEMINI_API_KEY=file-key\nKITCHENOS_MODEL=file-model\nKITCHENOS_WA_DB=file.db\nKITCHENOS_APP_DB=file-app.db\nKITCHENOS_MCP_CONFIG=file-mcp.json\nKITCHENOS_ALLOWED_PHONES_FILE=file-phones.txt\nTELEGRAM_BOT_TOKEN=file-token\nKITCHENOS_ALLOWED_TELEGRAM_USERS_FILE=file-telegram-users.txt\nKITCHENOS_TELEGRAM_ADMIN_USER_ID=12345\nKITCHENOS_LOG_LEVEL=debug\nKITCHENOS_LOG_FORMAT=json\nKITCHENOS_LOG_IDENTIFIERS=raw\nKITCHENOS_LOG_REDACTION_KEY=file-redaction-key\nKITCHENOS_MEMORY_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n")
 	if err := os.WriteFile(envPath, content, 0o600); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -112,6 +114,9 @@ func TestLoadFiles(t *testing.T) {
 	}
 	if cfg.TelegramBotToken != "file-token" || cfg.AllowedTelegramUsersFile != "file-telegram-users.txt" {
 		t.Fatalf("telegram config = %q/%q", cfg.TelegramBotToken, cfg.AllowedTelegramUsersFile)
+	}
+	if cfg.TelegramAdminUserID != 12345 {
+		t.Fatalf("TelegramAdminUserID = %d", cfg.TelegramAdminUserID)
 	}
 	if cfg.LogLevel != "debug" {
 		t.Fatalf("LogLevel = %q, want debug", cfg.LogLevel)
@@ -299,14 +304,22 @@ func TestValidateTransportSpecificSettings(t *testing.T) {
 			cfg.Transport = TransportTelegram
 			cfg.TelegramBotToken = "token"
 			cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
+			cfg.TelegramAdminUserID = 1
 		}},
 		{name: "telegram missing token", mutate: func(cfg *Config) {
 			cfg.Transport = TransportTelegram
 			cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
+			cfg.TelegramAdminUserID = 1
 		}, wantErr: true},
 		{name: "telegram missing allowlist", mutate: func(cfg *Config) {
 			cfg.Transport = TransportTelegram
 			cfg.TelegramBotToken = "token"
+			cfg.TelegramAdminUserID = 1
+		}, wantErr: true},
+		{name: "telegram missing administrator", mutate: func(cfg *Config) {
+			cfg.Transport = TransportTelegram
+			cfg.TelegramBotToken = "token"
+			cfg.AllowedTelegramUsersFile = DefaultAllowedTelegramUsersFile
 		}, wantErr: true},
 		{name: "whatsapp ignores telegram settings", mutate: func(cfg *Config) {
 			cfg.Transport = TransportWhatsApp

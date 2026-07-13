@@ -26,6 +26,10 @@ func TestClientGetUpdatesAndSendMessage(t *testing.T) {
 			if body["offset"] != float64(12) || body["timeout"] != float64(30) {
 				t.Errorf("getUpdates payload = %#v", body)
 			}
+			allowed, _ := body["allowed_updates"].([]any)
+			if len(allowed) != 2 || allowed[0] != "message" || allowed[1] != "callback_query" {
+				t.Errorf("allowed_updates = %#v", allowed)
+			}
 			_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":12,"message":{"message_id":3,"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"text":"hi"}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":4,"chat":{"id":42,"type":"private"}}}`))
@@ -46,6 +50,46 @@ func TestClientGetUpdatesAndSendMessage(t *testing.T) {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
 	if len(methods) != 2 {
+		t.Fatalf("methods = %#v", methods)
+	}
+}
+
+func TestClientOnboardingMethods(t *testing.T) {
+	var methods []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.URL.Path)
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			if body["reply_markup"] == nil {
+				t.Fatalf("sendMessage omitted inline keyboard: %#v", body)
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":9,"chat":{"id":1,"type":"private"}}}`))
+		case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/editMessageText"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":9,"chat":{"id":1,"type":"private"}}}`))
+		default:
+			t.Fatalf("unexpected method %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	client, _ := newClient("secret", server.URL, server.Client())
+	markup := &InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text: "Approve", CallbackData: "approve:opaque"}}}}
+	message, err := client.SendMessageWithKeyboard(context.Background(), 1, "request", markup)
+	if err != nil || message.MessageID != 9 {
+		t.Fatalf("SendMessageWithKeyboard() = %#v, %v", message, err)
+	}
+	if err := client.AnswerCallbackQuery(context.Background(), "callback", "approved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EditMessageText(context.Background(), 1, 9, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 3 {
 		t.Fatalf("methods = %#v", methods)
 	}
 }

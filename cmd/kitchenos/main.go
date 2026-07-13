@@ -140,10 +140,10 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("initialize chat service: %w", err)
 	}
-	return runTransport(ctx, cfg, chatService, logger)
+	return runTransport(ctx, cfg, chatService, memoryStore, logger)
 }
 
-func runTransport(ctx context.Context, cfg config.Config, chatService *chat.Service, logger *slog.Logger) error {
+func runTransport(ctx context.Context, cfg config.Config, chatService *chat.Service, memoryStore *memory.Store, logger *slog.Logger) error {
 	switch strings.ToLower(strings.TrimSpace(cfg.Transport)) {
 	case "", config.TransportWhatsApp:
 		client, err := whatsapp.NewClient(ctx, cfg.WhatsAppDB)
@@ -164,7 +164,7 @@ func runTransport(ctx context.Context, cfg config.Config, chatService *chat.Serv
 		if err != nil {
 			return fmt.Errorf("initialize Telegram client: %w", err)
 		}
-		bot, err := telegram.NewBot(client, chatService, allowedUsers, logger)
+		bot, err := telegram.NewBotWithOnboarding(client, chatService, allowedUsers, cfg.TelegramAdminUserID, memoryStore, logger)
 		if err != nil {
 			return fmt.Errorf("initialize Telegram bot: %w", err)
 		}

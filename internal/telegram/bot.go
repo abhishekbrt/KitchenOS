@@ -53,6 +53,30 @@ type Bot struct {
 	jitter        func() float64
 	terminalCache map[int64]updateResult
 	attempts      map[int64]int
+	adminID       int64
+	access        AccessStore
+	onboarding    onboardingAPI
+}
+
+// NewBotWithOnboarding creates a bot with durable user-requested access approval.
+func NewBotWithOnboarding(api interface {
+	botAPI
+	onboardingAPI
+}, service *chat.Service, allowed *AllowedUsers, adminID int64, access AccessStore, logger *slog.Logger) (*Bot, error) {
+	bot, err := NewBot(api, service, allowed, logger)
+	if err != nil {
+		return nil, err
+	}
+	if adminID <= 0 {
+		return nil, errors.New("Telegram administrator user ID is required")
+	}
+	if access == nil {
+		return nil, errors.New("Telegram access store is required")
+	}
+	bot.adminID = adminID
+	bot.access = access
+	bot.onboarding = api
+	return bot, nil
 }
 
 // NewBot creates a private allowlist-gated Telegram long poller.
@@ -63,7 +87,7 @@ func NewBot(api botAPI, service *chat.Service, allowed *AllowedUsers, logger *sl
 	if service == nil {
 		return nil, errors.New("chat service is required")
 	}
-	if allowed == nil || len(allowed.ids) == 0 {
+	if allowed == nil {
 		return nil, errors.New("allowed Telegram users are required")
 	}
 	if logger == nil {
@@ -148,7 +172,26 @@ func (b *Bot) processBatch(ctx context.Context, offset int64, updates []Update) 
 			results[update.UpdateID] = cached
 			continue
 		}
-		accepted, ok, reason := ExtractAcceptedUpdate(update, b.allowed)
+		if b.onboarding != nil && update.CallbackQuery != nil {
+			results[update.UpdateID] = b.handleAccessCallback(ctx, update)
+			continue
+		}
+		authorizedID := int64(0)
+		authorized := false
+		if update.Message != nil && update.Message.From != nil {
+			authorizedID = update.Message.From.ID
+			var authErr error
+			authorized, authErr = b.authorization(ctx, authorizedID)
+			if authErr != nil {
+				results[update.UpdateID] = classifyOnboardingResult(updateResult{updateID: update.UpdateID}, authErr)
+				continue
+			}
+		}
+		if b.onboarding != nil && isUnknownStart(update, authorized) {
+			results[update.UpdateID] = b.handleUnknownStart(ctx, update)
+			continue
+		}
+		accepted, ok, reason := extractAcceptedUpdate(update, func(userID int64) bool { return userID == authorizedID && authorized })
 		if !ok {
 			b.logger.Debug("telegram.update.ignored", "reason", string(reason))
 			results[update.UpdateID] = updateResult{updateID: update.UpdateID, disposition: dispositionCompleted}
@@ -259,7 +302,23 @@ func (b *Bot) processBatch(ctx context.Context, offset int64, updates []Update) 
 }
 
 func (b *Bot) handleUpdate(ctx context.Context, update Update) updateResult {
-	accepted, ok, reason := ExtractAcceptedUpdate(update, b.allowed)
+	if b.onboarding != nil && update.CallbackQuery != nil {
+		return b.handleAccessCallback(ctx, update)
+	}
+	authorizedID := int64(0)
+	authorized := false
+	if update.Message != nil && update.Message.From != nil {
+		authorizedID = update.Message.From.ID
+		var err error
+		authorized, err = b.authorization(ctx, authorizedID)
+		if err != nil {
+			return classifyOnboardingResult(updateResult{updateID: update.UpdateID}, err)
+		}
+	}
+	if b.onboarding != nil && isUnknownStart(update, authorized) {
+		return b.handleUnknownStart(ctx, update)
+	}
+	accepted, ok, reason := extractAcceptedUpdate(update, func(userID int64) bool { return userID == authorizedID && authorized })
 	if !ok {
 		b.logger.Debug("telegram.update.ignored", "reason", string(reason))
 		return updateResult{updateID: update.UpdateID, disposition: dispositionCompleted}

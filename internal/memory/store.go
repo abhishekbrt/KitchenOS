@@ -47,6 +47,9 @@ var itemizedEventsMigration string
 //go:embed migrations/003_delivery_and_owner_keys.sql
 var deliveryAndOwnerKeysMigration string
 
+//go:embed migrations/004_telegram_access.sql
+var telegramAccessMigration string
+
 // Store is the encrypted durable source of truth for one-chat kitchens.
 type Store struct {
 	db  *sql.DB
@@ -209,6 +212,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		{Version: 1, Name: "initial encrypted memory schema", SQL: initialSchemaMigration, Apply: s.migrateLegacy},
 		{Version: 2, Name: "itemized encrypted memory events", SQL: itemizedEventsMigration},
 		{Version: 3, Name: "delivery outbox and owner-bound item keys", SQL: deliveryAndOwnerKeysMigration, Apply: s.rekeyEventsByOwner},
+		{Version: 4, Name: "telegram access requests and grants", SQL: telegramAccessMigration},
 	})
 }
 
