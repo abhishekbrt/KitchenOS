@@ -1,4 +1,6 @@
 .env
+.agents/
+EXPLAINER/
 data/
 mcp.json
 todo.md
