@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,97 @@ type replayModel struct {
 func (m *replayModel) Generate(_ context.Context, _ agent.ModelRequest) (agent.ModelResponse, error) {
 	m.calls++
 	return agent.ModelResponse{Message: agent.Message{Role: agent.RoleAssistant, Content: m.reply}}, nil
+}
+
+type scriptedModel struct {
+	responses []agent.ModelResponse
+	requests  []agent.ModelRequest
+}
+
+func (m *scriptedModel) Generate(_ context.Context, req agent.ModelRequest) (agent.ModelResponse, error) {
+	m.requests = append(m.requests, req)
+	index := len(m.requests) - 1
+	if index >= len(m.responses) {
+		return agent.ModelResponse{}, errors.New("unexpected model call")
+	}
+	return m.responses[index], nil
+}
+
+func TestInvalidHistoricalMemoryProposalRecoversToContextualReply(t *testing.T) {
+	store := testStore(t)
+	transaction := NewTransaction(store)
+	sessions := agent.NewMemorySessionStore(20)
+	if err := sessions.Save(context.Background(), "user-1", []agent.Message{
+		{Role: agent.RoleAssistant, Content: "How about making aloo palak today?"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model := &scriptedModel{responses: []agent.ModelResponse{
+		{ToolCalls: []agent.ToolCall{{
+			ID:   "call-1",
+			Name: UpdateToolName,
+			Arguments: map[string]any{"operations": []any{map[string]any{
+				"name":     string(OpUpsertPantryItem),
+				"value":    "rice",
+				"evidence": "I have rice",
+			}}},
+		}}},
+		{Message: agent.Message{Role: agent.RoleAssistant, Content: "Great—here is a simple aloo palak recipe."}},
+	}}
+	runner, err := agent.NewOneStepRunner(agent.AgentSpec{
+		Model:        model,
+		Tools:        []agent.Tool{NewTool(transaction)},
+		Sessions:     sessions,
+		Transactions: []agent.RunTransaction{transaction},
+		MaxTurns:     3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, err := runner.Run(context.Background(), agent.RunRequest{
+		RunID:     "run-1",
+		SessionID: "user-1",
+		InputID:   "message-1",
+		Input:     []agent.Message{{Role: agent.RoleUser, Content: "yes"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if response.Output.Content != "Great—here is a simple aloo palak recipe." {
+		t.Fatalf("Run() output = %q", response.Output.Content)
+	}
+	if len(model.requests) != 2 {
+		t.Fatalf("model calls = %d, want 2", len(model.requests))
+	}
+	first := model.requests[0].Messages
+	if len(first) < 3 || first[len(first)-2].Role != agent.RoleAssistant || first[len(first)-2].Content != "How about making aloo palak today?" || first[len(first)-1].Role != agent.RoleUser || first[len(first)-1].Content != "yes" {
+		t.Fatalf("first model messages = %#v, want contextual question followed by yes", first)
+	}
+	second := model.requests[1].Messages
+	if len(second) < 2 || second[len(second)-1].Role != agent.RoleTool || !strings.Contains(second[len(second)-1].Content, "No memory was changed") {
+		t.Fatalf("second model messages = %#v, want recoverable tool rejection", second)
+	}
+	snapshot, err := store.loadSnapshot(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.WhatIHave) != 0 {
+		t.Fatalf("pantry = %#v, want no memory change", snapshot.WhatIHave)
+	}
+}
+
+func TestMemoryToolConfigurationFailureRemainsFatal(t *testing.T) {
+	_, err := NewTool(nil).Execute(context.Background(), agent.ToolRequest{
+		Call: agent.ToolCall{ID: "call-1", Arguments: map[string]any{"operations": []any{map[string]any{
+			"name":     string(OpUpsertPantryItem),
+			"value":    "rice",
+			"evidence": "rice",
+		}}}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("Execute() error = %v, want fatal configuration failure", err)
+	}
 }
 
 func TestItemizedEventStoresCompleteEncryptedOperation(t *testing.T) {
@@ -249,33 +341,33 @@ func TestToolRequiresGroundedItemizedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := NewTool(transaction)
-	_, err := tool.Execute(context.Background(), agent.ToolRequest{
+	result, err := tool.Execute(context.Background(), agent.ToolRequest{
 		RunID: req.RunID, SessionID: req.SessionID, InputID: req.InputID, Input: req.Input,
 		Call: agent.ToolCall{ID: "call-1", Arguments: map[string]any{"operations": []any{
 			map[string]any{"name": string(OpAddFoodPreference), "value": "dosa", "evidence": "I like dosa and idli"},
 			map[string]any{"name": string(OpAddFoodPreference), "value": "idli", "evidence": "I like dosa and idli"},
 		}}},
 	})
-	if err == nil || !strings.Contains(err.Error(), "separate supporting evidence") {
-		t.Fatalf("Execute() error = %v, want reused-evidence rejection", err)
+	if err != nil || !strings.Contains(result.Content, "separate supporting evidence") || !strings.Contains(result.Content, "No memory was changed") {
+		t.Fatalf("Execute() result=%q error=%v, want recoverable reused-evidence rejection", result.Content, err)
 	}
-	_, err = tool.Execute(context.Background(), agent.ToolRequest{
+	result, err = tool.Execute(context.Background(), agent.ToolRequest{
 		RunID: req.RunID, SessionID: req.SessionID, InputID: req.InputID, Input: req.Input,
 		Call: agent.ToolCall{ID: "call-2", Arguments: map[string]any{"operations": []any{
 			map[string]any{"name": string(OpAddDietaryPreference), "value": "vegetarian", "evidence": "I like dosa"},
 		}}},
 	})
-	if err == nil || !strings.Contains(err.Error(), "not grounded") {
-		t.Fatalf("Execute() error = %v, want ungrounded-value rejection", err)
+	if err != nil || !strings.Contains(result.Content, "not grounded") {
+		t.Fatalf("Execute() result=%q error=%v, want recoverable ungrounded-value rejection", result.Content, err)
 	}
-	_, err = tool.Execute(context.Background(), agent.ToolRequest{
+	result, err = tool.Execute(context.Background(), agent.ToolRequest{
 		RunID: req.RunID, SessionID: req.SessionID, InputID: req.InputID, Input: req.Input,
 		Call: agent.ToolCall{ID: "call-3", Arguments: map[string]any{"operations": []any{
 			map[string]any{"name": string(OpGrantHealthConsent), "evidence": "I like dosa"},
 		}}},
 	})
-	if err == nil || !strings.Contains(err.Error(), "cannot be granted by the model") {
-		t.Fatalf("Execute() error = %v, want model-consent rejection", err)
+	if err != nil || !strings.Contains(result.Content, "cannot be granted by the model") {
+		t.Fatalf("Execute() result=%q error=%v, want recoverable model-consent rejection", result.Content, err)
 	}
 }
 

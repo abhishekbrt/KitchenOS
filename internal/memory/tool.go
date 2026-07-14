@@ -80,29 +80,29 @@ func (t *Tool) Execute(ctx context.Context, req agent.ToolRequest) (agent.ToolRe
 	}
 	data, err := json.Marshal(req.Call.Arguments)
 	if err != nil {
-		return agent.ToolResult{}, fmt.Errorf("marshal memory arguments: %w", err)
+		return rejectedProposal(req.Call.ID, fmt.Errorf("marshal memory arguments: %w", err)), nil
 	}
 	var args struct {
 		Operations []Operation `json:"operations"`
 	}
 	if err := json.Unmarshal(data, &args); err != nil {
-		return agent.ToolResult{}, fmt.Errorf("parse memory arguments: %w", err)
+		return rejectedProposal(req.Call.ID, fmt.Errorf("parse memory arguments: %w", err)), nil
 	}
 	if len(args.Operations) == 0 {
-		return agent.ToolResult{}, errors.New("at least one memory operation is required")
+		return rejectedProposal(req.Call.ID, errors.New("at least one memory operation is required")), nil
 	}
 	source := requestInputText(req.Input)
 	usedEvidence := make(map[string]struct{}, len(args.Operations))
 	for _, operation := range args.Operations {
 		if operation.Name == OpGrantHealthConsent {
-			return agent.ToolResult{}, errors.New("health consent cannot be granted by the model")
+			return rejectedProposal(req.Call.ID, errors.New("health consent cannot be granted by the model")), nil
 		}
 		if err := operation.validate(source); err != nil {
-			return agent.ToolResult{}, err
+			return rejectedProposal(req.Call.ID, err), nil
 		}
 		evidenceKey := strings.ToLower(clean(operation.Evidence))
 		if _, exists := usedEvidence[evidenceKey]; exists {
-			return agent.ToolResult{}, errors.New("each memory operation requires separate supporting evidence")
+			return rejectedProposal(req.Call.ID, errors.New("each memory operation requires separate supporting evidence")), nil
 		}
 		usedEvidence[evidenceKey] = struct{}{}
 	}
@@ -139,6 +139,13 @@ func (t *Tool) Execute(ctx context.Context, req agent.ToolRequest) (agent.ToolRe
 		parts = append(parts, "Health details were not saved. Ask the user to confirm with /confirm-health "+token+" within 5 minutes.")
 	}
 	return agent.ToolResult{CallID: req.Call.ID, Content: strings.Join(parts, " ")}, nil
+}
+
+func rejectedProposal(callID string, cause error) agent.ToolResult {
+	return agent.ToolResult{
+		CallID:  callID,
+		Content: "Kitchen-memory proposal rejected: " + cause.Error() + ". No memory was changed. Answer the user's current request without claiming this update was saved.",
+	}
 }
 
 func requestInputText(messages []agent.Message) string {
